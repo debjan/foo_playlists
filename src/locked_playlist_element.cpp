@@ -1,5 +1,6 @@
 #include "locked_playlist_element.h"
 
+#include "column_library_store.h"
 #include "columns_dialog.h"
 
 #include <helpers/atl-misc.h>
@@ -1590,12 +1591,19 @@ void CLockedPlaylistElement::commit_columns(const std::vector<ColumnSpec>& colum
 }
 
 void CLockedPlaylistElement::open_columns_dialog() {
-    CColumnsDialog dialog(m_cfg.columns);
+    ColumnLibrary library = load_column_library();
+    std::vector<ColumnSpec> pending = m_cfg.columns;
+    link_columns_to_library(library, pending);
+
+    CColumnsDialog dialog(pending, library);
     // Own the dialog by the top-level foobar2000 window so the main window is properly modal.
     HWND owner = ::GetAncestor(m_hWnd, GA_ROOT);
     if (owner == NULL) owner = m_hWnd;
     if (dialog.DoModal(owner) == IDOK) {
-        commit_columns(dialog.columns());
+        std::vector<ColumnSpec> columns = dialog.columns();
+        sync_library_from_columns(library, columns);
+        save_column_library(library);
+        commit_columns(columns);
     }
     if (m_list.IsWindow()) m_list.SetFocus();
 }

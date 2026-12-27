@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "column_library.h"
 #include "playlist_config.h"
 #include "resource.h"
 
@@ -21,7 +22,7 @@ class CColumnsDialog : public CDialogImpl<CColumnsDialog>, private IListControlO
 public:
 	enum : UINT { IDD = IDD_COLUMNS_DIALOG };
 
-	explicit CColumnsDialog(const std::vector<ColumnSpec>& columns);
+	CColumnsDialog(const std::vector<ColumnSpec>& columns, const ColumnLibrary& library);
 	const std::vector<ColumnSpec>& columns() const { return m_columns; }
 
 	BEGIN_MSG_MAP_EX(CColumnsDialog)
@@ -38,7 +39,6 @@ public:
 		COMMAND_HANDLER_EX(IDC_COL_FORMAT, EN_CHANGE, OnFieldChanged)
 		COMMAND_HANDLER_EX(IDC_COL_WIDTH, EN_CHANGE, OnFieldChanged)
 		COMMAND_HANDLER_EX(IDC_COL_ALIGN, CBN_SELCHANGE, OnFieldChanged)
-		COMMAND_HANDLER_EX(IDC_COL_KIND, CBN_SELCHANGE, OnFieldChanged)
 		COMMAND_HANDLER_EX(IDC_COL_VISIBLE, BN_CLICKED, OnFieldChanged)
 	END_MSG_MAP()
 
@@ -63,6 +63,9 @@ private:
 	void listSelChanged(ctx_t) override;
 	bool listKeyDown(ctx_t, UINT nChar, UINT nRepCnt, UINT nFlags) override;
 
+	void add_new_column();
+	void add_library_column(const ColumnLibraryEntry& entry);
+	void append_column(const ColumnSpec& spec);
 	void remove_column(int row);
 	void refresh_row(int row);
 	void refresh_list();
@@ -75,6 +78,7 @@ private:
 
 	CListControlOwnerData m_list;
 	std::vector<ColumnSpec> m_columns;
+	ColumnLibrary m_library;
 	fb2k::CDarkModeHooks m_dark;
 	int m_selectedRow = -1;
 	bool m_loading = false;

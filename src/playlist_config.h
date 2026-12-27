@@ -45,6 +45,7 @@ struct ColumnSpec {
 	ColumnAlignment alignment = ColumnAlignment::Left;
 	bool visible = true;
 	ColumnKind kind = ColumnKind::TitleFormat;
+	uint32_t library_id = 0; // Link to ColumnLibrary entry; 0 when not linked.
 
 	friend bool operator==(const ColumnSpec&, const ColumnSpec&) = default;
 };
@@ -58,7 +59,7 @@ struct PlaylistConfig {
 	friend bool operator==(const PlaylistConfig&, const PlaylistConfig&) = default;
 };
 
-inline constexpr uint32_t kConfigVersion = 1;
+inline constexpr uint32_t kConfigVersion = 2;
 inline constexpr uint32_t kMaxColumns = 512;
 inline constexpr uint32_t kMaxStringBytes = 1024 * 1024;
 inline constexpr uint32_t kMinColumnWidth = 8;

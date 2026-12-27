@@ -1,6 +1,7 @@
 // SDK-free unit tests for playlist_config, playlist_binding and playlist_setops.
 // Build: cl /nologo /EHsc /std:c++20 /O2 /W4 /utf-8 src\playlist_config.cpp src\playlist_binding.cpp tests\core_tests.cpp /Fe:core_tests.exe
 
+#include "../src/column_library.h"
 #include "../src/playlist_binding.h"
 #include "../src/playlist_config.h"
 #include "../src/playlist_setops.h"
@@ -58,6 +59,7 @@ PlaylistConfig make_custom_config() {
 	a.alignment = ColumnAlignment::Left;
 	a.visible = true;
 	a.kind = ColumnKind::TitleFormat;
+	a.library_id = 11;
 	cfg.columns.push_back(a);
 
 	ColumnSpec b;
@@ -67,6 +69,7 @@ PlaylistConfig make_custom_config() {
 	b.alignment = ColumnAlignment::Center;
 	b.visible = false;
 	b.kind = ColumnKind::PlayingIndicator;
+	b.library_id = 22;
 	cfg.columns.push_back(b);
 
 	ColumnSpec c;
@@ -76,6 +79,7 @@ PlaylistConfig make_custom_config() {
 	c.alignment = ColumnAlignment::Right;
 	c.visible = true;
 	c.kind = ColumnKind::TitleFormat;
+	c.library_id = 33;
 	cfg.columns.push_back(c);
 
 	return cfg;
@@ -86,6 +90,48 @@ void set_u32(std::vector<uint8_t>& blob, size_t offset, uint32_t v) {
 	blob[offset + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
 	blob[offset + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
 	blob[offset + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+}
+
+void append_u8(std::vector<uint8_t>& out, uint8_t v) {
+	out.push_back(v);
+}
+
+void append_u32(std::vector<uint8_t>& out, uint32_t v) {
+	out.push_back(static_cast<uint8_t>(v & 0xFF));
+	out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+	out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+	out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+}
+
+void append_u16(std::vector<uint8_t>& out, uint16_t v) {
+	out.push_back(static_cast<uint8_t>(v & 0xFF));
+	out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+}
+
+void append_string(std::vector<uint8_t>& out, const std::string& s) {
+	append_u32(out, static_cast<uint32_t>(s.size()));
+	out.insert(out.end(), s.begin(), s.end());
+}
+
+std::vector<uint8_t> make_v1_config_blob(const PlaylistConfig& cfg) {
+	std::vector<uint8_t> out;
+	append_u32(out, 1);
+	append_u8(out, cfg.follow_active ? 1 : 0);
+	append_u32(out, cfg.locked_guid.data1);
+	append_u16(out, cfg.locked_guid.data2);
+	append_u16(out, cfg.locked_guid.data3);
+	out.insert(out.end(), cfg.locked_guid.data4, cfg.locked_guid.data4 + 8);
+	append_string(out, cfg.locked_name_hint);
+	append_u32(out, static_cast<uint32_t>(cfg.columns.size()));
+	for (const ColumnSpec& col : cfg.columns) {
+		append_string(out, col.title);
+		append_string(out, col.format);
+		append_u32(out, col.width_dpi96);
+		append_u8(out, static_cast<uint8_t>(col.alignment));
+		append_u8(out, col.visible ? 1 : 0);
+		append_u8(out, static_cast<uint8_t>(col.kind));
+	}
+	return out;
 }
 
 IndexMask make_mask(std::initializer_list<size_t> set, size_t size) {
@@ -266,10 +312,35 @@ void test_config_unknown_version() {
 	const PlaylistConfig def = make_default_config();
 	const auto blob = serialize_config(custom);
 
-	for (uint32_t ver : {uint32_t{0}, uint32_t{2}, uint32_t{3}, uint32_t{0xFFFFFFFFu}}) {
+	for (uint32_t ver : {uint32_t{0}, uint32_t{3}, uint32_t{0xFFFFFFFFu}}) {
 		auto copy = blob;
 		set_u32(copy, 0, ver);
 		CHECK(deserialize_config(copy) == def);
+	}
+}
+
+void test_config_v1_migration() {
+	const PlaylistConfig custom = make_custom_config();
+	const std::vector<uint8_t> v1 = make_v1_config_blob(custom);
+
+	PlaylistConfig expected = custom;
+	for (ColumnSpec& col : expected.columns) col.library_id = 0;
+
+	const PlaylistConfig back = deserialize_config(v1);
+	CHECK(back == expected);
+	CHECK_EQ(back.columns.size(), size_t{3});
+	if (!back.columns.empty()) {
+		CHECK_EQ(back.columns[0].library_id, uint32_t{0});
+		CHECK_EQ(back.columns[2].library_id, uint32_t{0});
+	}
+
+	auto withTrailing = v1;
+	withTrailing.push_back(0xAB);
+	CHECK(deserialize_config(withTrailing) == expected);
+
+	const PlaylistConfig def = make_default_config();
+	for (size_t len = 0; len < v1.size(); ++len) {
+		CHECK(deserialize_config(v1.data(), len) == def);
 	}
 }
 
@@ -401,6 +472,156 @@ void test_config_width_clamp_and_utf8() {
 	CHECK_EQ(truncate_utf8(three, 3), three);
 	CHECK_EQ(truncate_utf8(three, 2), std::string());
 	CHECK_EQ(truncate_utf8(three, 1), std::string());
+}
+
+// ---------------------------------------------------------------------------------------------
+// column_library
+// ---------------------------------------------------------------------------------------------
+
+void test_column_library_defaults() {
+	const ColumnLibrary lib = make_default_column_library();
+	CHECK_EQ(lib.entries.size(), size_t{6});
+	CHECK(find_library_entry(lib, 0) == nullptr);
+
+	uint32_t maxId = 0;
+	for (size_t i = 0; i < lib.entries.size(); ++i) {
+		CHECK(lib.entries[i].id != 0);
+		if (lib.entries[i].id > maxId) maxId = lib.entries[i].id;
+		for (size_t j = i + 1; j < lib.entries.size(); ++j) {
+			CHECK(lib.entries[i].id != lib.entries[j].id);
+		}
+	}
+	CHECK(lib.next_id > maxId);
+
+	for (const ColumnSpec& spec : make_default_columns()) {
+		const ColumnLibraryEntry* entry = find_matching_library_entry(lib, spec);
+		CHECK(entry != nullptr);
+		if (entry != nullptr) {
+			CHECK_EQ(entry->title, spec.title);
+			CHECK_EQ(entry->format, spec.format);
+			CHECK_EQ(entry->width_dpi96, spec.width_dpi96);
+			CHECK(entry->alignment == spec.alignment);
+			CHECK(entry->kind == spec.kind);
+		}
+	}
+}
+
+void test_column_library_serialize() {
+	ColumnLibrary lib;
+	lib.entries.push_back(ColumnLibraryEntry{1, "Artist", "%artist%", 160, ColumnAlignment::Left, ColumnKind::TitleFormat});
+	lib.entries.push_back(ColumnLibraryEntry{7, "Playing", "", 28, ColumnAlignment::Center, ColumnKind::PlayingIndicator});
+	lib.next_id = 8;
+
+	const std::vector<uint8_t> blob = serialize_column_library(lib);
+	CHECK(!blob.empty());
+	CHECK(deserialize_column_library(blob) == lib);
+
+	const ColumnLibrary def = make_default_column_library();
+	CHECK(deserialize_column_library(nullptr, 0) == def);
+	CHECK(deserialize_column_library(std::vector<uint8_t>{}) == def);
+
+	// Every proper prefix is truncated and falls back to defaults.
+	for (size_t len = 0; len < blob.size(); ++len) {
+		CHECK(deserialize_column_library(blob.data(), len) == def);
+	}
+
+	auto withTrailing = blob;
+	withTrailing.push_back(0xFF);
+	withTrailing.push_back(0x00);
+	CHECK(deserialize_column_library(withTrailing) == lib);
+
+	{
+		auto b = blob;
+		set_u32(b, 0, 99); // unknown version
+		CHECK(deserialize_column_library(b) == def);
+	}
+	{
+		auto b = blob;
+		set_u32(b, 8, kMaxLibraryColumns + 1); // too many entries
+		CHECK(deserialize_column_library(b) == def);
+	}
+	const size_t widthOffset =
+	    12 + 4 + 4 + std::string("Artist").size() + 4 + std::string("%artist%").size();
+	const size_t secondIdOffset = widthOffset + 4 + 1 + 1;
+	{
+		// Duplicate entry id is rejected.
+		auto b = blob;
+		set_u32(b, secondIdOffset, 1);
+		CHECK(deserialize_column_library(b) == def);
+	}
+	{
+		// Width is clamped, enum values are validated.
+		auto b = blob;
+		set_u32(b, widthOffset, 1);
+		const ColumnLibrary clamped = deserialize_column_library(b);
+		CHECK_EQ(clamped.entries.size(), size_t{2});
+		if (!clamped.entries.empty()) CHECK_EQ(clamped.entries[0].width_dpi96, kMinColumnWidth);
+
+		b = blob;
+		b[widthOffset + 4] = 3; // alignment out of range
+		CHECK(deserialize_column_library(b) == def);
+		b = blob;
+		b[widthOffset + 5] = 2; // kind out of range
+		CHECK(deserialize_column_library(b) == def);
+	}
+}
+
+void test_column_library_link_and_sync() {
+	ColumnLibrary lib = make_default_column_library();
+	std::vector<ColumnSpec> cols = make_default_columns();
+
+	ColumnSpec custom;
+	custom.title = "Rating";
+	custom.format = "%rating%";
+	custom.width_dpi96 = 50;
+	custom.alignment = ColumnAlignment::Right;
+	custom.kind = ColumnKind::TitleFormat;
+	cols.push_back(custom);
+
+	link_columns_to_library(lib, cols);
+	CHECK_EQ(lib.entries.size(), size_t{7});
+	for (const ColumnSpec& col : cols) CHECK(col.library_id != 0);
+
+	const ColumnLibrary linkedOnce = lib;
+	link_columns_to_library(lib, cols);
+	CHECK(lib == linkedOnce); // linking is idempotent and does not duplicate defaults
+
+	const uint32_t customId = cols.back().library_id;
+	cols.back().title = "Score";
+	cols.back().width_dpi96 = 77;
+	sync_library_from_columns(lib, cols);
+	const ColumnLibraryEntry* customEntry = find_library_entry(lib, customId);
+	CHECK(customEntry != nullptr);
+	if (customEntry != nullptr) {
+		CHECK_EQ(customEntry->title, std::string("Score"));
+		CHECK_EQ(customEntry->width_dpi96, uint32_t{77});
+		CHECK(customEntry->alignment == ColumnAlignment::Right);
+	}
+
+	ColumnSpec extra;
+	extra.title = "Year";
+	extra.format = "%date%";
+	cols.push_back(extra);
+	sync_library_from_columns(lib, cols);
+	CHECK(cols.back().library_id != 0);
+	CHECK(find_library_entry(lib, cols.back().library_id) != nullptr);
+	CHECK_EQ(lib.entries.size(), size_t{8});
+
+	// At capacity new columns stay unlinked instead of growing the library past the limit.
+	ColumnLibrary full;
+	for (uint32_t i = 0; i < kMaxLibraryColumns; ++i) {
+		ColumnSpec col;
+		col.title = "Col " + std::to_string(i);
+		col.format = "%title%";
+		CHECK(add_library_entry(full, col) != 0);
+	}
+	CHECK_EQ(full.entries.size(), size_t{kMaxLibraryColumns});
+	CHECK_EQ(add_library_entry(full, extra), uint32_t{0});
+
+	std::vector<ColumnSpec> overflow = {extra};
+	sync_library_from_columns(full, overflow);
+	CHECK_EQ(overflow[0].library_id, uint32_t{0});
+	CHECK_EQ(full.entries.size(), size_t{kMaxLibraryColumns});
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -945,9 +1166,14 @@ int main() {
 	test_config_roundtrip();
 	test_config_truncated();
 	test_config_unknown_version();
+	test_config_v1_migration();
 	test_config_trailing_bytes();
 	test_config_corrupt();
 	test_config_width_clamp_and_utf8();
+
+	test_column_library_defaults();
+	test_column_library_serialize();
+	test_column_library_link_and_sync();
 
 	test_binding_lock_and_initial_state();
 	test_binding_playlist_created();

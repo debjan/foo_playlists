@@ -34,6 +34,30 @@ void set_control_text(HWND dialog, int id, const std::wstring& text) {
     ::SetDlgItemTextW(dialog, id, text.c_str());
 }
 
+std::wstring menu_escape(const std::wstring& text) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (const wchar_t ch : text) {
+        if (ch == L'&') out.push_back(L'&');
+        out.push_back(ch);
+    }
+    return out;
+}
+
+std::wstring library_entry_label(const ColumnLibraryEntry& entry) {
+    std::wstring label = utf8_to_wide(entry.title.empty() ? entry.format : entry.title);
+    if (label.empty()) label = L"Column";
+    if (entry.kind == ColumnKind::TitleFormat && !entry.title.empty() && !entry.format.empty()) {
+        std::wstring format = utf8_to_wide(entry.format);
+        if (format.size() > 48) format = format.substr(0, 45) + L"...";
+        label += L"  (" + format + L")";
+    }
+    return menu_escape(label);
+}
+
+constexpr UINT kAddMenuNewColumn = 1;
+constexpr UINT kAddMenuLibraryBase = 1000;
+
 std::wstring trim(const std::wstring& text) {
     size_t begin = 0;
     size_t end = text.size();
@@ -62,10 +86,6 @@ const char* alignment_text(ColumnAlignment alignment) {
     }
 }
 
-const char* kind_text(ColumnKind kind) {
-    return kind == ColumnKind::PlayingIndicator ? "Playing indicator" : "Title format";
-}
-
 COLORREF blend_color(COLORREF a, COLORREF b, double t) {
     auto mix = [t](int x, int y) -> int {
         const int v = static_cast<int>(x + (y - x) * t + 0.5);
@@ -84,14 +104,13 @@ enum ListColumn {
     kColFormat,
     kColWidth,
     kColAlign,
-    kColKind,
     kColVisible,
 };
 
 } // namespace
 
-CColumnsDialog::CColumnsDialog(const std::vector<ColumnSpec>& columns)
-    : m_list(static_cast<IListControlOwnerDataSource*>(this)), m_columns(columns) {}
+CColumnsDialog::CColumnsDialog(const std::vector<ColumnSpec>& columns, const ColumnLibrary& library)
+    : m_list(static_cast<IListControlOwnerDataSource*>(this)), m_columns(columns), m_library(library) {}
 
 BOOL CColumnsDialog::OnInitDialog(CWindow, LPARAM) {
     m_loading = true;
@@ -107,14 +126,11 @@ BOOL CColumnsDialog::OnInitDialog(CWindow, LPARAM) {
     m_list.AddColumnEx("Format", 190, HDF_LEFT, false);
     m_list.AddColumnEx("Width", 56, HDF_RIGHT, false);
     m_list.AddColumnEx("Align", 62, HDF_LEFT, false);
-    m_list.AddColumnEx("Kind", 108, HDF_LEFT, false);
     m_list.AddColumnEx("Visible", 70, HDF_LEFT, true);
 
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Left"));
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Center"));
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Right"));
-    ::SendDlgItemMessageW(m_hWnd, IDC_COL_KIND, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Title format"));
-    ::SendDlgItemMessageW(m_hWnd, IDC_COL_KIND, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Playing indicator"));
 
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_TITLE, EM_SETLIMITTEXT, 256, 0);
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_FORMAT, EM_SETLIMITTEXT, 1024, 0);
@@ -219,8 +235,6 @@ pfc::string8 CColumnsDialog::listGetSubItemText(ctx_t, size_t item, size_t subIt
         return pfc::string8(std::to_string(spec.width_dpi96).c_str());
     case kColAlign:
         return pfc::string8(alignment_text(spec.alignment));
-    case kColKind:
-        return pfc::string8(kind_text(spec.kind));
     case kColVisible:
         return pfc::string8(spec.visible ? "Yes" : "No");
     default:
@@ -304,7 +318,6 @@ void CColumnsDialog::load_fields(int row) {
         set_control_text(m_hWnd, IDC_COL_FORMAT, std::wstring());
         set_control_text(m_hWnd, IDC_COL_WIDTH, std::wstring());
         ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
-        ::SendDlgItemMessageW(m_hWnd, IDC_COL_KIND, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
         ::CheckDlgButton(m_hWnd, IDC_COL_VISIBLE, BST_UNCHECKED);
     } else {
         const ColumnSpec& spec = m_columns[row];
@@ -312,7 +325,6 @@ void CColumnsDialog::load_fields(int row) {
         set_control_text(m_hWnd, IDC_COL_FORMAT, utf8_to_wide(spec.format));
         set_control_text(m_hWnd, IDC_COL_WIDTH, std::to_wstring(spec.width_dpi96));
         ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_SETCURSEL, static_cast<WPARAM>(static_cast<int>(spec.alignment)), 0);
-        ::SendDlgItemMessageW(m_hWnd, IDC_COL_KIND, CB_SETCURSEL, static_cast<WPARAM>(static_cast<int>(spec.kind)), 0);
         ::CheckDlgButton(m_hWnd, IDC_COL_VISIBLE, spec.visible ? BST_CHECKED : BST_UNCHECKED);
     }
     m_loading = prev;
@@ -350,9 +362,6 @@ bool CColumnsDialog::commit_fields(int row) {
     const int alignment = static_cast<int>(::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_GETCURSEL, 0, 0));
     if (alignment >= 0 && alignment <= 2) spec.alignment = static_cast<ColumnAlignment>(alignment);
 
-    const int kind = static_cast<int>(::SendDlgItemMessageW(m_hWnd, IDC_COL_KIND, CB_GETCURSEL, 0, 0));
-    if (kind >= 0 && kind <= 1) spec.kind = static_cast<ColumnKind>(kind);
-
     spec.visible = ::IsDlgButtonChecked(m_hWnd, IDC_COL_VISIBLE) == BST_CHECKED;
     return true;
 }
@@ -368,14 +377,12 @@ void CColumnsDialog::update_buttons() {
 void CColumnsDialog::update_field_enable() {
     const int row = m_selectedRow;
     const bool hasSelection = row >= 0 && row < static_cast<int>(m_columns.size());
-    bool formatEnabled = hasSelection;
-    if (hasSelection && m_columns[row].kind != ColumnKind::TitleFormat) formatEnabled = false;
+    const bool formatEnabled = hasSelection && m_columns[row].kind == ColumnKind::TitleFormat;
 
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_TITLE), hasSelection ? TRUE : FALSE);
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_FORMAT), formatEnabled ? TRUE : FALSE);
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_WIDTH), hasSelection ? TRUE : FALSE);
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_ALIGN), hasSelection ? TRUE : FALSE);
-    ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_KIND), hasSelection ? TRUE : FALSE);
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_VISIBLE), hasSelection ? TRUE : FALSE);
 }
 
@@ -387,7 +394,6 @@ void CColumnsDialog::OnFieldChanged(UINT, int id, CWindow) {
     if (row < 0) return;
     if (commit_fields(row)) {
         refresh_row(row);
-        if (id == IDC_COL_KIND) update_field_enable();
     }
 }
 
@@ -395,13 +401,42 @@ void CColumnsDialog::OnAdd(UINT, int, CWindow) {
     const int row = m_selectedRow;
     if (row >= 0) commit_fields(row);
 
-    ColumnSpec spec;
-    spec.title = "New Column";
-    spec.format = "%title%";
-    spec.width_dpi96 = 100;
-    spec.alignment = ColumnAlignment::Left;
-    spec.visible = true;
-    spec.kind = ColumnKind::TitleFormat;
+    HMENU menu = ::CreatePopupMenu();
+    if (menu == NULL) {
+        add_new_column();
+        return;
+    }
+    ::AppendMenuW(menu, MF_STRING, kAddMenuNewColumn, L"New Column");
+
+    const size_t count = (std::min)(m_library.entries.size(), static_cast<size_t>(kMaxLibraryColumns));
+    if (count > 0) {
+        ::AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        for (size_t i = 0; i < count; ++i) {
+            const ColumnLibraryEntry& entry = m_library.entries[i];
+            const std::wstring label = library_entry_label(entry);
+            ::AppendMenuW(menu, MF_STRING, kAddMenuLibraryBase + static_cast<UINT>(i), label.c_str());
+        }
+    }
+
+    RECT rc = {};
+    const HWND addButton = ::GetDlgItem(m_hWnd, IDC_COL_ADD);
+    if (addButton == NULL || !::GetWindowRect(addButton, &rc)) {
+        ::GetClientRect(m_hWnd, &rc);
+        ::MapWindowPoints(m_hWnd, NULL, reinterpret_cast<LPPOINT>(&rc), 2);
+    }
+    const UINT cmd = static_cast<UINT>(
+        ::TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD, rc.left,
+                         rc.bottom, 0, m_hWnd, NULL));
+    ::DestroyMenu(menu);
+
+    if (cmd == kAddMenuNewColumn) {
+        add_new_column();
+    } else if (cmd >= kAddMenuLibraryBase && cmd < kAddMenuLibraryBase + count) {
+        add_library_column(m_library.entries[cmd - kAddMenuLibraryBase]);
+    }
+}
+
+void CColumnsDialog::append_column(const ColumnSpec& spec) {
     m_columns.push_back(spec);
 
     const int newRow = static_cast<int>(m_columns.size()) - 1;
@@ -413,6 +448,30 @@ void CColumnsDialog::OnAdd(UINT, int, CWindow) {
         ::SetFocus(edit);
         ::SendMessageW(edit, EM_SETSEL, 0, -1);
     }
+}
+
+void CColumnsDialog::add_new_column() {
+    ColumnSpec spec;
+    spec.title = "New Column";
+    spec.format = "%title%";
+    spec.width_dpi96 = 100;
+    spec.alignment = ColumnAlignment::Left;
+    spec.visible = true;
+    spec.kind = ColumnKind::TitleFormat;
+    spec.library_id = 0;
+    append_column(spec);
+}
+
+void CColumnsDialog::add_library_column(const ColumnLibraryEntry& entry) {
+    ColumnSpec spec;
+    spec.title = entry.title;
+    spec.format = entry.format;
+    spec.width_dpi96 = clamp_column_width(entry.width_dpi96);
+    spec.alignment = entry.alignment;
+    spec.visible = true;
+    spec.kind = entry.kind;
+    spec.library_id = entry.id;
+    append_column(spec);
 }
 
 void CColumnsDialog::remove_column(int row) {

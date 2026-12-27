@@ -253,6 +253,7 @@ std::vector<uint8_t> serialize_config(const PlaylistConfig& config) {
 		put_u8(out, static_cast<uint8_t>(col.alignment));
 		put_u8(out, col.visible ? 1 : 0);
 		put_u8(out, static_cast<uint8_t>(col.kind));
+		put_u32(out, col.library_id);
 	}
 	return out;
 }
@@ -265,7 +266,7 @@ PlaylistConfig deserialize_config(const uint8_t* data, size_t size) {
 
 	uint32_t version = 0;
 	if (!r.read_u32(version)) return fallback;
-	if (version != kConfigVersion) return fallback;
+	if (version != 1 && version != kConfigVersion) return fallback;
 
 	PlaylistConfig cfg;
 	cfg.locked_guid = PlaylistGuid{};
@@ -310,6 +311,10 @@ PlaylistConfig deserialize_config(const uint8_t* data, size_t size) {
 		if (!r.read_u8(kind)) return fallback;
 		if (kind > static_cast<uint8_t>(ColumnKind::PlayingIndicator)) return fallback;
 		col.kind = static_cast<ColumnKind>(kind);
+
+		if (version >= 2) {
+			if (!r.read_u32(col.library_id)) return fallback;
+		}
 
 		cfg.columns.push_back(std::move(col));
 	}

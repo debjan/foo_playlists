@@ -12,7 +12,7 @@ Unlike the built-in playlist view-where every instance follows the currently act
 - **Persistent locks:** Each view remembers its locked playlist, columns, and column widths across restarts. You can also set a view to **Follow Active Playlist**.
 - **Built-in header picker:** Shows the locked playlist name and track count, with a quick `▾` menu to switch playlists, follow the active playlist, or configure columns.
 - **Safe handling of deleted playlists:** If a locked playlist is removed, the view shows a placeholder message and automatically reconnects if you restore it.
-- **Customizable columns:** Add, remove, reorder (including by dragging column headers), resize, hide, or edit title-format columns per view (defaults: Playing, `#`, Artist, Title, Album, Duration).
+- **Customizable columns:** Add, remove, reorder (including by dragging column headers), resize, hide, or edit title-format columns per view (defaults: Playing, `#`, Artist, Title, Album, Duration). Newly created columns are remembered in a global column library, so **Add** in any other view can reuse them without retyping.
 - **Playlist set operations:** Right-click a view and choose **Set Operations** to combine it with another playlist into a new one:
   - **Union** (tracks in either playlist)
   - **Intersection** (tracks in both)
