@@ -838,6 +838,30 @@ void test_cache_misc() {
 	CHECK(cache.empty());
 }
 
+void test_drop_move_order() {
+	// order[newPosition] = oldPosition, insert_index in original coordinates.
+	CHECK(compute_drop_move_order(5, {1, 3}, 3) == (std::vector<size_t>{0, 2, 1, 3, 4}));
+	CHECK(compute_drop_move_order(5, {1, 3}, 0) == (std::vector<size_t>{1, 3, 0, 2, 4}));
+	CHECK(compute_drop_move_order(5, {1, 3}, 5) == (std::vector<size_t>{0, 2, 4, 1, 3}));
+	// Insert index is clamped past the end.
+	CHECK(compute_drop_move_order(5, {1, 3}, 99) == (std::vector<size_t>{0, 2, 4, 1, 3}));
+
+	// Dropping a contiguous block right where it already is yields no change.
+	CHECK(compute_drop_move_order(5, {1, 2}, 3).empty());
+	CHECK(compute_drop_move_order(5, {1, 2}, 1).empty());
+	// Moving a contiguous block down past one item.
+	CHECK(compute_drop_move_order(5, {1, 2}, 4) == (std::vector<size_t>{0, 3, 1, 2, 4}));
+	// Moving a contiguous block up before an earlier item.
+	CHECK(compute_drop_move_order(5, {2, 3}, 1) == (std::vector<size_t>{0, 2, 3, 1, 4}));
+
+	// Duplicate and out-of-range indices collapse/ignore; all-selected and empty selections are no-ops.
+	CHECK(compute_drop_move_order(4, {1, 1, 99}, 0) == (std::vector<size_t>{1, 0, 2, 3}));
+	CHECK(compute_drop_move_order(3, {0, 1, 2}, 0).empty());
+	CHECK(compute_drop_move_order(3, {}, 0).empty());
+	CHECK(compute_drop_move_order(0, {0}, 0).empty());
+	CHECK(compute_drop_move_order(4, {1}, kInvalidIndex).empty());
+}
+
 void test_setops_basic() {
 	const std::vector<std::string> a = {"C:\\music\\a.flac", "C:\\music\\b.flac", "C:\\music\\c.flac"};
 	const std::vector<std::string> b = {"C:\\music\\b.flac", "C:\\music\\c.flac", "C:\\music\\d.flac"};
@@ -937,6 +961,8 @@ int main() {
 	test_cache_reorder();
 	test_cache_replace_and_modified();
 	test_cache_misc();
+
+	test_drop_move_order();
 
 	test_setops_basic();
 	test_setops_case_and_order();

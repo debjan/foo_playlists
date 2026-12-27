@@ -18,6 +18,7 @@
 #include <libPPUI/win32_utility.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -131,6 +132,19 @@ private:
 		titleformat_object::ptr script;
 	};
 
+	// Snapshot of the source selection taken when a drag starts, used to honor DROPEFFECT_MOVE on completion.
+	struct DragSourceInfo {
+		PlaylistGuid playlist_guid;
+		std::vector<size_t> indices;
+		size_t item_count = 0;
+		bool valid = false;
+	};
+
+	// Lets async drop-processing callbacks reach this element only while it is alive.
+	struct LifetimeState {
+		CLockedPlaylistElement* owner = nullptr;
+	};
+
 	// --- window messages -------------------------------------------------------------------------
 	LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL& bHandled);
 	LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL& bHandled);
@@ -158,6 +172,12 @@ private:
 	void listFocusChanged(ctx_t) override;
 	void listColumnsChanged(ctx_t) override;
 	bool listKeyDown(ctx_t, UINT nChar, UINT nRepCnt, UINT nFlags) override;
+	uint32_t listQueryDragDropTypes(ctx_t) const override;
+	DWORD listDragDropAccept(ctx_t, IDataObject* obj, bool& showDropMark) override;
+	pfc::com_ptr_t<IDataObject> listMakeDataObject(ctx_t) override;
+	void listOnDrop(ctx_t, IDataObject* obj, CPoint pt) override;
+	DWORD listDragDropSourceEffects(ctx_t) override;
+	void listDragDropSourceSucceeded(ctx_t, DWORD effect) override;
 
 	void on_list_context_menu(CPoint screenPoint);
 	void on_list_focus_changed(bool focused);
@@ -197,6 +217,8 @@ private:
 	void refresh_playing_rows();
 	void lock_to_playlist(size_t index);
 	void set_follow_active(bool follow);
+	void insert_dropped_items(const PlaylistGuid& target_guid, size_t insert_index, metadb_handle_list_cref items);
+	void remove_dragged_source_items(const DragSourceInfo& info);
 
 	// --- columns / formatting --------------------------------------------------------------------
 	void compile_columns();
@@ -261,6 +283,8 @@ private:
 	bool m_deferredRefreshPending = false;
 	bool m_destroying = false;
 	ui_selection_holder::ptr m_selectionHolder;
+	DragSourceInfo m_dragSource;
+	std::shared_ptr<LifetimeState> m_lifetime = std::make_shared<LifetimeState>();
 
 	// Callbacks are declared last so they are destroyed before the list and other state they use.
 	class PlaylistCallbackImpl : public playlist_callback_impl_base {

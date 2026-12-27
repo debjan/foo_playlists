@@ -15,7 +15,7 @@ service_factory_single_t<ui_element_locked_playlist_impl> g_ui_element_locked_pl
 
 DECLARE_COMPONENT_VERSION(
     "Playlists",
-    "1.0.0",
+    "1.1.0",
     "Playlists: place multiple independent playlist views in the Default UI layout, each locked to a specific "
     "playlist by GUID (or following the active playlist) with configurable title-format columns and track-path "
     "set operations (union, intersection, difference, symmetric difference) between playlists.\n"

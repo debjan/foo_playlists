@@ -19,7 +19,8 @@ Unlike the built-in playlist view-where every instance follows the currently act
   - **Difference** (tracks only in this playlist)
   - **Symmetric Difference** (tracks in one or the other, not both)
   - Source playlists are never modified, and duplicates are collapsed.
-- **Native integration:** Supports dark mode, Default UI colors and fonts, standard right-click track commands, playback/keyboard shortcuts, Undo/Redo, Delete, and drag-and-drop reordering within the list.
+- **Drag and drop:** Reorder within a view, drag selected tracks between locked views (move by default, Ctrl to copy), and drop files/folders from Explorer directly into a locked playlist at the drop position. Playlist locks are respected.
+- **Native integration:** Supports dark mode, Default UI colors and fonts, standard right-click track commands, playback/keyboard shortcuts, Undo/Redo, and Delete.
 
 ## Requirements
 

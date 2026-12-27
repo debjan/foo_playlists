@@ -237,4 +237,60 @@ private:
 	std::unordered_map<uint64_t, std::string> m_entries;
 };
 
+// Computes a playlist permutation (order[newPosition] = oldPosition) for dragging the selected items to
+// insert_index, which is expressed in original list coordinates (as returned by a drop-target hit test before
+// the selected rows are pulled out). The selected items keep their relative order. Returns an empty vector when
+// there is nothing to do (no/invalid selection, all items selected, or the resulting order is unchanged).
+inline std::vector<size_t> compute_drop_move_order(size_t item_count, const std::vector<size_t>& selected_indices,
+                                                   size_t insert_index) {
+	if (item_count == 0 || insert_index == kInvalidIndex) return {};
+
+	std::vector<uint8_t> selected(item_count, 0);
+	size_t selected_count = 0;
+	for (size_t index : selected_indices) {
+		if (index < item_count && selected[index] == 0) {
+			selected[index] = 1;
+			++selected_count;
+		}
+	}
+	if (selected_count == 0 || selected_count == item_count) return {};
+
+	const size_t count = selected_count;
+	std::vector<size_t> selected_positions;
+	std::vector<size_t> nonselected;
+	selected_positions.reserve(count);
+	nonselected.reserve(item_count - count);
+	for (size_t i = 0; i < item_count; ++i) {
+		if (selected[i] != 0) {
+			selected_positions.push_back(i);
+		} else {
+			nonselected.push_back(i);
+		}
+	}
+
+	size_t insert = (std::min)(insert_index, item_count);
+	size_t selected_before = 0;
+	for (size_t i = 0; i < insert; ++i) {
+		if (selected[i] != 0) ++selected_before;
+	}
+	insert -= selected_before;
+	if (insert > nonselected.size()) insert = nonselected.size();
+
+	std::vector<size_t> order;
+	order.reserve(item_count);
+	order.insert(order.end(), nonselected.begin(), nonselected.begin() + static_cast<std::ptrdiff_t>(insert));
+	order.insert(order.end(), selected_positions.begin(), selected_positions.end());
+	order.insert(order.end(), nonselected.begin() + static_cast<std::ptrdiff_t>(insert), nonselected.end());
+
+	bool changed = false;
+	for (size_t i = 0; i < item_count; ++i) {
+		if (order[i] != i) {
+			changed = true;
+			break;
+		}
+	}
+	if (!changed) return {};
+	return order;
+}
+
 } // namespace foo_playlists

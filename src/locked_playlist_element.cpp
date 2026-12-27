@@ -4,6 +4,7 @@
 
 #include <helpers/atl-misc.h>
 #include <libPPUI/CListControl-Cells.h>
+#include <libPPUI/IDataObjectUtils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -129,6 +130,86 @@ std::string make_unique_playlist_name(const std::string& base) {
     return base + " (copy)";
 }
 
+// Private clipboard payload attached to our own drag data objects so a drop onto another view locked to the
+// same playlist can turn into a reorder instead of an insert followed by a removal.
+constexpr uint8_t kDragSourceFormatVersion = 1;
+constexpr uint32_t kMaxDragSourceIndices = 1000000;
+
+struct DragSourcePayload {
+    PlaylistGuid playlist_guid;
+    std::vector<size_t> indices;
+};
+
+UINT drag_source_clipboard_format() {
+    static const UINT format = static_cast<UINT>(::RegisterClipboardFormatW(L"foo_playlists.drag_source.v1"));
+    return format;
+}
+
+void append_u32_le(std::vector<uint8_t>& out, uint32_t value) {
+    out.push_back(static_cast<uint8_t>(value & 0xFF));
+    out.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
+    out.push_back(static_cast<uint8_t>((value >> 16) & 0xFF));
+    out.push_back(static_cast<uint8_t>((value >> 24) & 0xFF));
+}
+
+bool read_u32_le(const uint8_t* data, size_t size, size_t& offset, uint32_t& out) {
+    if (offset > size || size - offset < 4) return false;
+    out = static_cast<uint32_t>(data[offset]) | (static_cast<uint32_t>(data[offset + 1]) << 8) |
+          (static_cast<uint32_t>(data[offset + 2]) << 16) | (static_cast<uint32_t>(data[offset + 3]) << 24);
+    offset += 4;
+    return true;
+}
+
+std::vector<uint8_t> encode_drag_source(const PlaylistGuid& guid, const std::vector<size_t>& indices) {
+    static_assert(sizeof(PlaylistGuid) == 16, "PlaylistGuid must stay 16 bytes");
+    if (indices.size() > kMaxDragSourceIndices) return {};
+    for (size_t index : indices) {
+        if (index > 0xFFFFFFFFu) return {};
+    }
+    std::vector<uint8_t> out;
+    out.reserve(1 + sizeof(PlaylistGuid) + 4 + indices.size() * 4);
+    out.push_back(kDragSourceFormatVersion);
+    const size_t guidOffset = out.size();
+    out.resize(guidOffset + sizeof(PlaylistGuid));
+    std::memcpy(out.data() + guidOffset, &guid, sizeof(guid));
+    append_u32_le(out, static_cast<uint32_t>(indices.size()));
+    for (size_t index : indices) append_u32_le(out, static_cast<uint32_t>(index));
+    return out;
+}
+
+bool decode_drag_source(const uint8_t* data, size_t size, DragSourcePayload& out) {
+    if (data == nullptr || size < 1 + sizeof(PlaylistGuid) + 4) return false;
+    if (data[0] != kDragSourceFormatVersion) return false;
+
+    DragSourcePayload result;
+    size_t offset = 1;
+    std::memcpy(&result.playlist_guid, data + offset, sizeof(result.playlist_guid));
+    offset += sizeof(result.playlist_guid);
+
+    uint32_t count = 0;
+    if (!read_u32_le(data, size, offset, count)) return false;
+    if (count > kMaxDragSourceIndices) return false;
+    if (static_cast<size_t>(count) > (size - offset) / 4) return false;
+    result.indices.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t index = 0;
+        if (!read_u32_le(data, size, offset, index)) return false;
+        result.indices.push_back(index);
+    }
+    out = std::move(result);
+    return true;
+}
+
+bool extract_drag_source(IDataObject* obj, DragSourcePayload& out) {
+    if (obj == nullptr) return false;
+    const UINT format = drag_source_clipboard_format();
+    if (format == 0) return false;
+    pfc::com_ptr_t<IDataObject> ptr(obj);
+    pfc::array_t<t_uint8> blob;
+    if (FAILED(IDataObjectUtils::ExtractDataObjectContent(ptr, format, blob))) return false;
+    return decode_drag_source(blob.get_ptr(), blob.get_size(), out);
+}
+
 } // namespace
 
 // ================================================================================================
@@ -214,6 +295,7 @@ CLockedPlaylistElement::CLockedPlaylistElement(ui_element_config::ptr config, ui
       m_list(callback, static_cast<IListControlOwnerDataSource*>(this)),
       m_playlistCallback(this),
       m_playbackCallback(this) {
+    m_lifetime->owner = this;
     if (m_cfg.columns.empty()) m_cfg.columns = make_default_columns();
     if (m_cfg.follow_active) {
         m_binding.enable_follow(kInvalidIndex);
@@ -223,6 +305,7 @@ CLockedPlaylistElement::CLockedPlaylistElement(ui_element_config::ptr config, ui
 }
 
 CLockedPlaylistElement::~CLockedPlaylistElement() {
+    if (m_lifetime) m_lifetime->owner = nullptr;
     if (m_hWnd != NULL) {
         DestroyWindow();
     } else if (m_list.IsWindow()) {
@@ -303,7 +386,9 @@ LRESULT CLockedPlaylistElement::OnCreate(UINT, WPARAM, LPARAM, BOOL& bHandled) {
 
 LRESULT CLockedPlaylistElement::OnDestroy(UINT, WPARAM, LPARAM, BOOL& bHandled) {
     bHandled = TRUE;
+    if (m_lifetime) m_lifetime->owner = nullptr;
     m_destroying = true;
+    m_dragSource = DragSourceInfo();
     m_columnOrderCommitPending = false;
     m_headerPressed = false;
     release_edit_context();
@@ -661,6 +746,53 @@ void CLockedPlaylistElement::set_follow_active(bool follow) {
     reload_after_binding_change();
 }
 
+void CLockedPlaylistElement::insert_dropped_items(const PlaylistGuid& target_guid, size_t insert_index,
+                                                  metadb_handle_list_cref items) {
+    if (items.get_count() == 0 || target_guid.is_null()) return;
+    auto pm = playlist_manager_v5::get();
+    const size_t playlistCount = pm->get_playlist_count();
+    const size_t target = pm->find_playlist_by_guid(to_guid(target_guid));
+    if (target == kInvalidIndex || target >= playlistCount) return;
+    if ((pm->playlist_lock_get_filter_mask(target) & playlist_lock::filter_add) != 0) return;
+
+    const size_t itemCount = pm->playlist_get_item_count(target);
+    if (insert_index == kInvalidIndex || insert_index > itemCount) insert_index = itemCount;
+    pm->playlist_undo_backup(target);
+    pm->playlist_insert_items(target, insert_index, items, pfc::bit_array_val(true));
+}
+
+void CLockedPlaylistElement::remove_dragged_source_items(const DragSourceInfo& info) {
+    if (!info.valid || info.indices.empty() || info.item_count == 0 || info.playlist_guid.is_null()) return;
+    auto pm = playlist_manager_v5::get();
+    const size_t playlist = pm->find_playlist_by_guid(to_guid(info.playlist_guid));
+    if (playlist == kInvalidIndex || playlist >= pm->get_playlist_count()) return;
+    if ((pm->playlist_lock_get_filter_mask(playlist) & playlist_lock::filter_remove) != 0) return;
+    // If the source playlist changed while the drag was in flight (e.g. another view of the same playlist
+    // inserted something), the captured indices are stale; keep the source untouched rather than remove the
+    // wrong rows.
+    if (pm->playlist_get_item_count(playlist) != info.item_count) return;
+
+    pfc::bit_array_bittable mask(info.item_count);
+    bool any = false;
+    for (size_t item : info.indices) {
+        if (item < info.item_count) {
+            mask.set(item, true);
+            any = true;
+        }
+    }
+    if (!any) return;
+
+    pm->playlist_undo_backup(playlist);
+    const bool prevSel = m_syncingSelection;
+    const bool prevFocus = m_syncingFocus;
+    m_syncingSelection = true;
+    m_syncingFocus = true;
+    const bool ok = pm->playlist_remove_items(playlist, mask);
+    m_syncingSelection = prevSel;
+    m_syncingFocus = prevFocus;
+    if (ok && is_ready()) schedule_deferred_refresh();
+}
+
 void CLockedPlaylistElement::sync_selection_from_playlist() {
     if (!is_ready() || !has_playlist()) return;
     auto pm = playlist_manager::get();
@@ -975,6 +1107,177 @@ void CLockedPlaylistElement::on_list_focus_changed(bool focused) {
     } else {
         release_edit_context();
     }
+}
+
+// ================================================================================================
+// Drag and drop
+// ================================================================================================
+
+uint32_t CLockedPlaylistElement::listQueryDragDropTypes(ctx_t) const {
+    // Registered once when the list window is created; accept/drop handlers decide per drag whether the
+    // current playlist state and the data object allow the drop.
+    return CListControlWithSelectionBase::dragDrop_external;
+}
+
+DWORD CLockedPlaylistElement::listDragDropAccept(ctx_t, IDataObject* obj, bool& showDropMark) {
+    showDropMark = false;
+    if (obj == nullptr || !has_playlist()) return DROPEFFECT_NONE;
+
+    auto pm = playlist_manager_v5::get();
+    const uint32_t lockMask = pm->playlist_lock_get_filter_mask(m_playlistIndex);
+    const PlaylistGuid currentGuid = to_playlist_guid(pm->playlist_get_guid(m_playlistIndex));
+
+    DragSourcePayload payload;
+    if (extract_drag_source(obj, payload) && payload.playlist_guid == currentGuid) {
+        if ((lockMask & playlist_lock::filter_reorder) != 0) return DROPEFFECT_NONE;
+        showDropMark = true;
+        // Another view locked to the same playlist: the target handles the reorder itself, and the source
+        // must not remove its rows afterwards.
+        return DROPEFFECT_COPY;
+    }
+
+    if ((lockMask & playlist_lock::filter_add) != 0) return DROPEFFECT_NONE;
+
+    auto ole = ole_interaction::get();
+    if (ole.is_empty()) return DROPEFFECT_NONE;
+    pfc::com_ptr_t<IDataObject> objPtr(obj);
+    DWORD effect = DROPEFFECT_NONE;
+    bool isNative = false;
+    if (FAILED(ole->check_dataobject(objPtr, effect, isNative))) return DROPEFFECT_NONE;
+
+    // Internal track drags may move rows out of the source playlist; external file/URL drags only copy.
+    const DWORD allowed =
+        isNative ? (DROPEFFECT_COPY | DROPEFFECT_MOVE) : (DROPEFFECT_COPY | DROPEFFECT_LINK);
+    effect &= allowed;
+    if (effect == DROPEFFECT_NONE) return DROPEFFECT_NONE;
+    showDropMark = true;
+    return effect;
+}
+
+pfc::com_ptr_t<IDataObject> CLockedPlaylistElement::listMakeDataObject(ctx_t) {
+    m_dragSource = DragSourceInfo();
+    if (!has_playlist()) return nullptr;
+
+    auto pm = playlist_manager_v5::get();
+    const size_t playlistCount = pm->playlist_get_item_count(m_playlistIndex);
+    const size_t count = (std::min)(m_list.GetItemCount(), playlistCount);
+    if (count == 0) return nullptr;
+
+    pfc::bit_array_bittable selection(count);
+    std::vector<size_t> indices;
+    for (size_t i = 0; i < count; ++i) {
+        if (m_list.IsItemSelected(i)) {
+            selection.set(i, true);
+            indices.push_back(i);
+        }
+    }
+    if (indices.empty()) return nullptr;
+
+    metadb_handle_list items;
+    pm->playlist_get_items(m_playlistIndex, items, selection);
+    if (items.get_count() == 0) return nullptr;
+
+    auto ole = ole_interaction::get();
+    if (ole.is_empty()) return nullptr;
+    pfc::com_ptr_t<IDataObject> obj = ole->create_dataobject(items);
+    if (obj.is_empty()) return nullptr;
+
+    m_dragSource.playlist_guid = to_playlist_guid(pm->playlist_get_guid(m_playlistIndex));
+    m_dragSource.indices = indices;
+    m_dragSource.item_count = playlistCount;
+    m_dragSource.valid = true;
+
+    const std::vector<uint8_t> blob = encode_drag_source(m_dragSource.playlist_guid, m_dragSource.indices);
+    if (!blob.empty()) {
+        const UINT format = drag_source_clipboard_format();
+        if (format != 0) {
+            IDataObjectUtils::SetDataObjectContent(obj, format, DVASPECT_CONTENT, -1, blob.data(), blob.size());
+        }
+    }
+    return obj;
+}
+
+void CLockedPlaylistElement::listOnDrop(ctx_t ctx, IDataObject* obj, CPoint pt) {
+    if (ctx == nullptr || obj == nullptr || !has_playlist()) return;
+
+    auto pm = playlist_manager_v5::get();
+    const uint32_t lockMask = pm->playlist_lock_get_filter_mask(m_playlistIndex);
+    const PlaylistGuid targetGuid = to_playlist_guid(pm->playlist_get_guid(m_playlistIndex));
+
+    CPoint clientPt = pt;
+    ::ScreenToClient(ctx->m_hWnd, &clientPt);
+    size_t insertIndex = ctx->InsertIndexFromPoint(clientPt);
+    const size_t listCount = ctx->GetItemCount();
+    if (insertIndex == SIZE_MAX || insertIndex > listCount) insertIndex = listCount;
+
+    DragSourcePayload payload;
+    if (extract_drag_source(obj, payload) && payload.playlist_guid == targetGuid) {
+        if ((lockMask & playlist_lock::filter_reorder) != 0) return;
+        const size_t itemCount = pm->playlist_get_item_count(m_playlistIndex);
+        if (itemCount != m_list.GetItemCount()) return;
+        const std::vector<size_t> order = compute_drop_move_order(itemCount, payload.indices, insertIndex);
+        if (order.empty()) return;
+
+        pm->playlist_undo_backup(m_playlistIndex);
+        const bool prevSel = m_syncingSelection;
+        const bool prevFocus = m_syncingFocus;
+        m_syncingSelection = true;
+        m_syncingFocus = true;
+        const bool ok = pm->playlist_reorder_items(m_playlistIndex, order.data(), order.size());
+        m_syncingSelection = prevSel;
+        m_syncingFocus = prevFocus;
+        if (ok) schedule_deferred_refresh();
+        return;
+    }
+
+    if ((lockMask & playlist_lock::filter_add) != 0) return;
+
+    pfc::com_ptr_t<IDataObject> objPtr(obj);
+    auto ole = ole_interaction::get();
+    if (ole.is_empty()) return;
+
+    // Internal foobar2000 payloads (tracks dragged from another playlist view) can be inserted synchronously
+    // and in their original order, without incoming-item filtering.
+    metadb_handle_list immediate;
+    if (SUCCEEDED(ole->parse_dataobject_immediate(objPtr, immediate))) {
+        if (immediate.get_count() > 0) insert_dropped_items(targetGuid, insertIndex, immediate);
+        return;
+    }
+
+    // External files/URLs (Explorer, browser links, ...) are resolved on a worker thread; the callback comes
+    // back on the main thread and inserts into the playlist that was dropped onto (looked up by GUID, since
+    // indices may have shifted in the meantime).
+    auto filter = playlist_incoming_item_filter_v2::get();
+    if (filter.is_empty()) return;
+    const t_uint32 flags =
+        playlist_incoming_item_filter_v2::op_flag_background | playlist_incoming_item_filter_v2::op_flag_delay_ui;
+    auto lifetime = m_lifetime;
+    process_locations_notify::ptr notify = process_locations_notify::create(
+        [lifetime, targetGuid, insertIndex](metadb_handle_list_cref items) {
+            metadb_handle_list copy = items;
+            fb2k::inMainThread([lifetime, targetGuid, insertIndex, copy]() {
+                if (!lifetime || lifetime->owner == nullptr) return;
+                lifetime->owner->insert_dropped_items(targetGuid, insertIndex, copy);
+            });
+        });
+    filter->process_dropped_files_async(obj, flags, m_hWnd, notify);
+}
+
+DWORD CLockedPlaylistElement::listDragDropSourceEffects(ctx_t) {
+    if (has_playlist()) {
+        auto pm = playlist_manager::get();
+        if ((pm->playlist_lock_get_filter_mask(m_playlistIndex) & playlist_lock::filter_remove) != 0) {
+            return DROPEFFECT_COPY;
+        }
+    }
+    return DROPEFFECT_COPY | DROPEFFECT_MOVE;
+}
+
+void CLockedPlaylistElement::listDragDropSourceSucceeded(ctx_t, DWORD effect) {
+    DragSourceInfo info = std::move(m_dragSource);
+    m_dragSource = DragSourceInfo();
+    if ((effect & DROPEFFECT_MOVE) == 0) return;
+    remove_dragged_source_items(info);
 }
 
 // ================================================================================================
