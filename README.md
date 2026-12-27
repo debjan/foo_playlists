@@ -1,0 +1,34 @@
+# Playlists (`foo_playlists`)
+
+A foobar2000 2.x (x64, Default UI) component that lets you put multiple independent playlist views in your layout and lock each one to a different playlist.
+
+Unlike the built-in playlist view-where every instance follows the currently active playlist-each **Playlists** view stays pinned to the playlist you choose, even when you switch tabs or playlists elsewhere.
+
+![screenshot](img/screenshot.png)
+
+## Key Features
+
+- **Multiple independent views:** Add as many **Playlists** panels as you like (for example, side by side in a splitter).
+- **Persistent locks:** Each view remembers its locked playlist, columns, and column widths across restarts. You can also set a view to **Follow Active Playlist**.
+- **Built-in header picker:** Shows the locked playlist name and track count, with a quick `▾` menu to switch playlists, follow the active playlist, or configure columns.
+- **Safe handling of deleted playlists:** If a locked playlist is removed, the view shows a placeholder message and automatically reconnects if you restore it.
+- **Customizable columns:** Add, remove, reorder, resize, hide, or edit title-format columns per view (defaults: Playing, `#`, Artist, Title, Album, Duration).
+- **Playlist set operations:** Right-click a view and choose **Set Operations** to combine it with another playlist into a new one:
+  - **Union** (tracks in either playlist)
+  - **Intersection** (tracks in both)
+  - **Difference** (tracks only in this playlist)
+  - **Symmetric Difference** (tracks in one or the other, not both)
+  - Source playlists are never modified, and duplicates are collapsed.
+- **Native integration:** Supports dark mode, Default UI colors and fonts, standard right-click track commands, playback/keyboard shortcuts, Undo/Redo, Delete, and drag-and-drop reordering within the list.
+
+## Requirements
+
+- foobar2000 2.x (64-bit)
+- Default UIs
+
+## Installation
+
+1. Open `foo_playlists.fb2k-component` (double-click it, or use **Preferences > Components > Install…** in foobar2000) and confirm the installation.
+2. Restart foobar2000.
+
+It appears as **Playlists** in **Preferences > Components** and in **Add New UI Element**.

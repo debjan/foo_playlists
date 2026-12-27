@@ -1,0 +1,12 @@
+obj/
+bin/
+*.user
+*.suo
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.lib
+*.exp
+.vs/
+.clangd

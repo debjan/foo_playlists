@@ -1,0 +1,886 @@
+// SDK-free unit tests for playlist_config, playlist_binding and playlist_setops.
+// Build: cl /nologo /EHsc /std:c++20 /O2 /W4 /utf-8 src\playlist_config.cpp src\playlist_binding.cpp tests\core_tests.cpp /Fe:core_tests.exe
+
+#include "../src/playlist_binding.h"
+#include "../src/playlist_config.h"
+#include "../src/playlist_setops.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace foo_playlists;
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+#define CHECK(expr)                                                                                     \
+	do {                                                                                                \
+		++g_checks;                                                                                     \
+		if (!(expr)) {                                                                                  \
+			++g_failures;                                                                               \
+			std::fprintf(stderr, "FAIL %s(%d): %s\n", __FILE__, __LINE__, #expr);                       \
+		}                                                                                               \
+	} while (0)
+
+#define CHECK_EQ(a, b)                                                                                  \
+	do {                                                                                                \
+		++g_checks;                                                                                     \
+		if (!((a) == (b))) {                                                                            \
+			++g_failures;                                                                               \
+			std::fprintf(stderr, "FAIL %s(%d): %s == %s\n", __FILE__, __LINE__, #a, #b);                \
+		}                                                                                               \
+	} while (0)
+
+PlaylistGuid make_guid(uint32_t seed) {
+	PlaylistGuid g;
+	g.data1 = 0x11223344u ^ seed;
+	g.data2 = static_cast<uint16_t>(0x5566u + seed);
+	g.data3 = static_cast<uint16_t>(0x7788u + seed);
+	for (int i = 0; i < 8; ++i) g.data4[i] = static_cast<uint8_t>(0xA0 + i + seed);
+	return g;
+}
+
+PlaylistConfig make_custom_config() {
+	PlaylistConfig cfg;
+	cfg.follow_active = true;
+	cfg.locked_guid = make_guid(7);
+	cfg.locked_name_hint = "Fav\xC3\xB6" "rites \xE2\x99\xAA"; // UTF-8 with 2- and 3-byte sequences
+
+	ColumnSpec a;
+	a.title = "Title";
+	a.format = "%artist% - %title%";
+	a.width_dpi96 = 321;
+	a.alignment = ColumnAlignment::Left;
+	a.visible = true;
+	a.kind = ColumnKind::TitleFormat;
+	cfg.columns.push_back(a);
+
+	ColumnSpec b;
+	b.title = "Playing";
+	b.format = "";
+	b.width_dpi96 = 28;
+	b.alignment = ColumnAlignment::Center;
+	b.visible = false;
+	b.kind = ColumnKind::PlayingIndicator;
+	cfg.columns.push_back(b);
+
+	ColumnSpec c;
+	c.title = "";
+	c.format = "%length%";
+	c.width_dpi96 = 60;
+	c.alignment = ColumnAlignment::Right;
+	c.visible = true;
+	c.kind = ColumnKind::TitleFormat;
+	cfg.columns.push_back(c);
+
+	return cfg;
+}
+
+void set_u32(std::vector<uint8_t>& blob, size_t offset, uint32_t v) {
+	blob[offset + 0] = static_cast<uint8_t>(v & 0xFF);
+	blob[offset + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+	blob[offset + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+	blob[offset + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+}
+
+IndexMask make_mask(std::initializer_list<size_t> set, size_t size) {
+	IndexMask m(size, 0);
+	for (size_t i : set) {
+		if (i < size) m[i] = 1;
+	}
+	return m;
+}
+
+// ---------------------------------------------------------------------------------------------
+// playlist_config
+// ---------------------------------------------------------------------------------------------
+
+void test_config_defaults() {
+	const PlaylistConfig cfg = make_default_config();
+	CHECK(!cfg.follow_active);
+	CHECK(cfg.locked_guid.is_null());
+	CHECK(cfg.locked_name_hint.empty());
+	CHECK_EQ(cfg.columns.size(), size_t{6});
+	if (cfg.columns.size() == 6) {
+		const auto& c = cfg.columns;
+		CHECK_EQ(c[0].title, std::string("Playing"));
+		CHECK(c[0].kind == ColumnKind::PlayingIndicator);
+		CHECK_EQ(c[0].width_dpi96, uint32_t{28});
+		CHECK(c[0].alignment == ColumnAlignment::Center);
+		CHECK(c[0].visible);
+
+		CHECK_EQ(c[1].title, std::string("#"));
+		CHECK_EQ(c[1].format, std::string("%list_index%"));
+		CHECK_EQ(c[1].width_dpi96, uint32_t{40});
+		CHECK(c[1].alignment == ColumnAlignment::Right);
+		CHECK(c[1].kind == ColumnKind::TitleFormat);
+
+		CHECK_EQ(c[2].title, std::string("Artist"));
+		CHECK_EQ(c[2].format, std::string("%artist%"));
+		CHECK_EQ(c[2].width_dpi96, uint32_t{160});
+		CHECK(c[2].alignment == ColumnAlignment::Left);
+
+		CHECK_EQ(c[3].title, std::string("Title"));
+		CHECK_EQ(c[3].format, std::string("%title%"));
+		CHECK_EQ(c[3].width_dpi96, uint32_t{220});
+
+		CHECK_EQ(c[4].title, std::string("Album"));
+		CHECK_EQ(c[4].format, std::string("%album%"));
+		CHECK_EQ(c[4].width_dpi96, uint32_t{180});
+
+		CHECK_EQ(c[5].title, std::string("Duration"));
+		CHECK_EQ(c[5].format, std::string("%length%"));
+		CHECK_EQ(c[5].width_dpi96, uint32_t{60});
+		CHECK(c[5].alignment == ColumnAlignment::Right);
+
+		for (const auto& col : c) CHECK(col.visible);
+	}
+}
+
+void test_config_roundtrip() {
+	{
+		const PlaylistConfig def = make_default_config();
+		const auto blob = serialize_config(def);
+		CHECK(!blob.empty());
+		CHECK(deserialize_config(blob) == def);
+	}
+	{
+		const PlaylistConfig custom = make_custom_config();
+		const auto blob = serialize_config(custom);
+		const PlaylistConfig back = deserialize_config(blob);
+		CHECK(back == custom);
+		CHECK(back.follow_active);
+		CHECK(back.locked_guid == custom.locked_guid);
+		CHECK_EQ(back.locked_name_hint, custom.locked_name_hint);
+		CHECK_EQ(back.columns.size(), size_t{3});
+	}
+	{
+		// Null GUID, empty hint and a single column.
+		PlaylistConfig cfg;
+		cfg.follow_active = false;
+		cfg.locked_guid = PlaylistGuid{};
+		cfg.locked_name_hint.clear();
+		ColumnSpec col;
+		col.title = "Only";
+		col.format = "%title%";
+		col.width_dpi96 = 100;
+		col.alignment = ColumnAlignment::Center;
+		col.visible = true;
+		cfg.columns.push_back(col);
+		CHECK(deserialize_config(serialize_config(cfg)) == cfg);
+	}
+}
+
+void test_config_truncated() {
+	const PlaylistConfig custom = make_custom_config();
+	const PlaylistConfig def = make_default_config();
+	const auto blob = serialize_config(custom);
+	// Sanity: full blob parses as custom (not default).
+	CHECK(!(deserialize_config(blob) == def));
+
+	for (size_t len = 0; len < blob.size(); ++len) {
+		const PlaylistConfig out = deserialize_config(blob.data(), len);
+		++g_checks;
+		if (!(out == def)) {
+			++g_failures;
+			std::fprintf(stderr, "FAIL truncated at length %zu did not fall back to defaults\n", len);
+		}
+	}
+	// An empty blob and a null pointer also fall back.
+	CHECK(deserialize_config(nullptr, 0) == def);
+	CHECK(deserialize_config(nullptr, 16) == def);
+	CHECK(deserialize_config(std::vector<uint8_t>{}) == def);
+}
+
+void test_config_unknown_version() {
+	const PlaylistConfig custom = make_custom_config();
+	const PlaylistConfig def = make_default_config();
+	const auto blob = serialize_config(custom);
+
+	for (uint32_t ver : {uint32_t{0}, uint32_t{2}, uint32_t{3}, uint32_t{0xFFFFFFFFu}}) {
+		auto copy = blob;
+		set_u32(copy, 0, ver);
+		CHECK(deserialize_config(copy) == def);
+	}
+}
+
+void test_config_trailing_bytes() {
+	const PlaylistConfig custom = make_custom_config();
+	auto blob = serialize_config(custom);
+	blob.push_back(0xFF);
+	blob.push_back(0x00);
+	blob.push_back(0xFE);
+	CHECK(deserialize_config(blob) == custom);
+
+	// Trailing bytes that look like the start of another record are still ignored.
+	for (int i = 0; i < 32; ++i) blob.push_back(static_cast<uint8_t>(i * 7));
+	CHECK(deserialize_config(blob) == custom);
+}
+
+void test_config_corrupt() {
+	const PlaylistConfig custom = make_custom_config();
+	const PlaylistConfig def = make_default_config();
+	const auto blob = serialize_config(custom);
+
+	// Layout offsets: version@0(4), follow@4(1), guid@5(16), hintLen@21(4), hint@25, colCount after hint.
+	const size_t kFollow = 4;
+	const size_t kHintLen = 21;
+	const size_t kColCount = kHintLen + 4 + custom.locked_name_hint.size();
+
+	{
+		auto b = blob;
+		b[kFollow] = 2; // invalid bool
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		auto b = blob;
+		set_u32(b, kHintLen, kMaxStringBytes + 1); // over-long string length
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		auto b = blob;
+		set_u32(b, kHintLen, 1000000); // longer than remaining input
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		auto b = blob;
+		set_u32(b, kColCount, 0); // no columns
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		auto b = blob;
+		set_u32(b, kColCount, kMaxColumns + 1); // too many columns
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		auto b = blob;
+		set_u32(b, kColCount, 0xFFFFFFFFu);
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		// Invalid UTF-8 in the name hint.
+		auto b = blob;
+		b[25] = 0xFF;
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		// Embedded NUL in the name hint.
+		auto b = blob;
+		b[25] = 0x00;
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		// Column 0 layout: colCount@kColCount, titleLen, title, fmtLen, fmt, width, align, visible, kind.
+		auto b = blob;
+		const size_t alignOffset = kColCount + 4 + 4 + custom.columns[0].title.size() + 4 + custom.columns[0].format.size() + 4;
+		CHECK(alignOffset + 2 < b.size());
+		b[alignOffset] = 3; // alignment out of range
+		CHECK(deserialize_config(b) == def);
+		b = blob;
+		b[alignOffset + 1] = 2; // visible out of range
+		CHECK(deserialize_config(b) == def);
+		b = blob;
+		b[alignOffset + 2] = 9; // kind out of range
+		CHECK(deserialize_config(b) == def);
+	}
+	{
+		// Every single-byte flip inside the first 50 bytes either keeps a valid config or falls back to defaults
+		// (never crashes / never reads out of bounds).
+		for (size_t i = 0; i < 50 && i < blob.size(); ++i) {
+			auto b = blob;
+			b[i] ^= 0x5A;
+			const PlaylistConfig out = deserialize_config(b);
+			CHECK(out.columns.size() >= 1);
+			CHECK(out.columns.size() <= 8);
+		}
+	}
+}
+
+void test_config_width_clamp_and_utf8() {
+	CHECK_EQ(clamp_column_width(0), kMinColumnWidth);
+	CHECK_EQ(clamp_column_width(kMinColumnWidth - 1), kMinColumnWidth);
+	CHECK_EQ(clamp_column_width(kMinColumnWidth), kMinColumnWidth);
+	CHECK_EQ(clamp_column_width(123), uint32_t{123});
+	CHECK_EQ(clamp_column_width(kMaxColumnWidth), kMaxColumnWidth);
+	CHECK_EQ(clamp_column_width(kMaxColumnWidth + 1), kMaxColumnWidth);
+	CHECK_EQ(clamp_column_width(0xFFFFFFFFu), kMaxColumnWidth);
+
+	PlaylistConfig cfg = make_custom_config();
+	cfg.columns[0].width_dpi96 = 0;
+	cfg.columns[2].width_dpi96 = 99999;
+	const PlaylistConfig back = deserialize_config(serialize_config(cfg));
+	CHECK_EQ(back.columns[0].width_dpi96, kMinColumnWidth);
+	CHECK_EQ(back.columns[2].width_dpi96, kMaxColumnWidth);
+
+	// Widths encoded in the blob are clamped on read as well.
+	auto blob = serialize_config(make_custom_config());
+	// Find the width field of column 0: colCount, titleLen, title, fmtLen, format, then width.
+	const PlaylistConfig ref = make_custom_config();
+	const size_t colCountOffset = 21 + 4 + ref.locked_name_hint.size();
+	const size_t widthOffset = colCountOffset + 4 + 4 + ref.columns[0].title.size() + 4 + ref.columns[0].format.size();
+	set_u32(blob, widthOffset, 1);
+	const PlaylistConfig clamped = deserialize_config(blob);
+	CHECK_EQ(clamped.columns[0].width_dpi96, kMinColumnWidth);
+
+	// truncate_utf8 never cuts a multi-byte sequence.
+	const std::string two = "a\xC3\xB6"; // 'a' + 2-byte
+	CHECK_EQ(truncate_utf8(two, 3), two);
+	CHECK_EQ(truncate_utf8(two, 2), std::string("a"));
+	CHECK_EQ(truncate_utf8(two, 1), std::string("a"));
+	CHECK_EQ(truncate_utf8(two, 0), std::string());
+	const std::string three = "\xE2\x99\xAA"; // 3-byte note
+	CHECK_EQ(truncate_utf8(three, 3), three);
+	CHECK_EQ(truncate_utf8(three, 2), std::string());
+	CHECK_EQ(truncate_utf8(three, 1), std::string());
+}
+
+// ---------------------------------------------------------------------------------------------
+// playlist_binding
+// ---------------------------------------------------------------------------------------------
+
+void test_binding_lock_and_initial_state() {
+	PlaylistBinding b;
+	CHECK(!b.has_playlist());
+	CHECK(!b.is_missing());
+	CHECK(!b.follow_active());
+
+	const PlaylistGuid g = make_guid(1);
+	b.lock_to(g, "Favorites", 2);
+	CHECK(b.has_playlist());
+	CHECK(!b.is_missing());
+	CHECK_EQ(b.playlist_index(), size_t{2});
+	CHECK(b.locked_guid() == g);
+	CHECK_EQ(b.name_hint(), std::string("Favorites"));
+
+	PlaylistBinding b2(g, "Other", 0);
+	CHECK_EQ(b2.playlist_index(), size_t{0});
+	CHECK(b2.locked_guid() == g);
+	CHECK_EQ(b2.name_hint(), std::string("Other"));
+}
+
+void test_binding_playlist_created() {
+	PlaylistBinding b(make_guid(2), "Locked", 2);
+	// Insert after the locked playlist: index unchanged.
+	b.on_playlist_created(5);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+	b.on_playlist_created(3);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+	// Insert at the locked position (before it): shifts up.
+	b.on_playlist_created(2);
+	CHECK_EQ(b.playlist_index(), size_t{3});
+	// Insert at the very front: shifts up again.
+	b.on_playlist_created(0);
+	CHECK_EQ(b.playlist_index(), size_t{4});
+	// Insert directly after: unchanged.
+	b.on_playlist_created(5);
+	CHECK_EQ(b.playlist_index(), size_t{4});
+	CHECK(!b.is_missing());
+
+	// Missing locks ignore playlist creation (GUID is re-checked by the caller via try_restore).
+	PlaylistBinding m(make_guid(3), "Gone", kInvalidIndex);
+	CHECK(m.is_missing());
+	m.on_playlist_created(0);
+	CHECK(m.playlist_index() == kInvalidIndex);
+	CHECK(m.is_missing());
+}
+
+void test_binding_reorder() {
+	// order[newPos] = oldPos
+	PlaylistBinding b(make_guid(4), "Locked", 1);
+	const size_t order1[] = {2, 0, 1}; // old1 -> new2
+	b.on_playlists_reordered(order1, 3);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+
+	const size_t order2[] = {0, 1, 2}; // identity
+	b.on_playlists_reordered(order2, 3);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+
+	const size_t order3[] = {2, 1, 0}; // old2 -> new0
+	b.on_playlists_reordered(order3, 3);
+	CHECK_EQ(b.playlist_index(), size_t{0});
+
+	// Playlist vanished from the permutation -> missing, GUID and hint preserved.
+	const size_t order4[] = {0}; // count shrunk to 1, old0 stays
+	b.on_playlists_reordered(order4, 1);
+	CHECK_EQ(b.playlist_index(), size_t{0});
+
+	const size_t order5[] = {1, 2}; // old0 no longer present
+	b.on_playlists_reordered(order5, 2);
+	CHECK(b.playlist_index() == kInvalidIndex);
+	CHECK(b.is_missing());
+	CHECK(b.locked_guid() == make_guid(4));
+	CHECK_EQ(b.name_hint(), std::string("Locked"));
+
+	// Missing binding ignores reorder.
+	b.on_playlists_reordered(order5, 2);
+	CHECK(b.playlist_index() == kInvalidIndex);
+}
+
+void test_binding_remove() {
+	// Remove playlists before the locked one.
+	{
+		PlaylistBinding b(make_guid(5), "Locked", 3);
+		b.on_playlists_removing(make_mask({0, 1}, 5), 5, 3);
+		CHECK_EQ(b.playlist_index(), size_t{1});
+		CHECK(!b.is_missing());
+		// Remove after the locked one: unchanged.
+		b.on_playlists_removing(make_mask({2}, 3), 3, 2);
+		CHECK_EQ(b.playlist_index(), size_t{1});
+		// Empty mask: unchanged.
+		b.on_playlists_removing(make_mask({}, 2), 2, 2);
+		CHECK_EQ(b.playlist_index(), size_t{1});
+	}
+	// Remove the locked playlist itself.
+	{
+		PlaylistBinding b(make_guid(6), "Favorites", 2);
+		b.on_playlists_removing(make_mask({2}, 5), 5, 4);
+		CHECK(b.playlist_index() == kInvalidIndex);
+		CHECK(b.is_missing());
+		CHECK(b.locked_guid() == make_guid(6));
+		CHECK_EQ(b.name_hint(), std::string("Favorites"));
+		// Subsequent removals and creations keep it missing.
+		b.on_playlists_removing(make_mask({0}, 4), 4, 3);
+		CHECK(b.playlist_index() == kInvalidIndex);
+		CHECK(b.is_missing());
+		b.on_playlist_created(1);
+		CHECK(b.playlist_index() == kInvalidIndex);
+		b.on_playlist_renamed(1, "Something Else");
+		CHECK_EQ(b.name_hint(), std::string("Favorites"));
+	}
+	// Remove both another playlist and the locked one: still missing.
+	{
+		PlaylistBinding b(make_guid(7), "Locked", 2);
+		b.on_playlists_removing(make_mask({1, 2}, 4), 4, 2);
+		CHECK(b.playlist_index() == kInvalidIndex);
+		CHECK(b.is_missing());
+	}
+	// Removing an unrelated playlist does not resurrect or change a missing binding.
+	{
+		PlaylistBinding b(make_guid(8), "Gone", kInvalidIndex);
+		b.on_playlists_removing(make_mask({0}, 3), 3, 2);
+		CHECK(b.playlist_index() == kInvalidIndex);
+	}
+}
+
+void test_binding_rename_and_restore() {
+	PlaylistBinding b(make_guid(9), "Favorites", 2);
+
+	// Rename of another playlist does not touch the hint.
+	b.on_playlist_renamed(1, "Other");
+	CHECK_EQ(b.name_hint(), std::string("Favorites"));
+	// Rename of the locked playlist updates the hint.
+	b.on_playlist_renamed(2, "Best Of");
+	CHECK_EQ(b.name_hint(), std::string("Best Of"));
+	CHECK_EQ(b.playlist_index(), size_t{2});
+
+	// Rename while the lock is missing does not touch the hint (no live playlist).
+	b.on_playlists_removing(make_mask({2}, 4), 4, 3);
+	CHECK(b.is_missing());
+	b.on_playlist_renamed(2, "Unrelated");
+	CHECK_EQ(b.name_hint(), std::string("Best Of"));
+
+	// Restore: a playlist with the same GUID appears again.
+	CHECK(!b.try_restore(make_guid(99), "Wrong", 1)); // wrong GUID
+	CHECK(b.is_missing());
+	CHECK(b.try_restore(make_guid(9), "Best Of", 3));
+	CHECK(!b.is_missing());
+	CHECK_EQ(b.playlist_index(), size_t{3});
+	CHECK_EQ(b.name_hint(), std::string("Best Of"));
+
+	// try_restore does nothing while a live playlist is bound.
+	CHECK(!b.try_restore(make_guid(9), "Best Of", 0));
+	CHECK_EQ(b.playlist_index(), size_t{3});
+
+	// Restored lock follows later reorder/remove events normally.
+	const size_t order[] = {1, 2, 3, 0}; // old3 -> new2
+	b.on_playlists_reordered(order, 4);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+	// Restore with an updated name replaces the hint.
+	b.on_playlists_removing(make_mask({2}, 4), 4, 3);
+	CHECK(b.is_missing());
+	CHECK(b.try_restore(make_guid(9), "Renamed In Recycler", 0));
+	CHECK_EQ(b.name_hint(), std::string("Renamed In Recycler"));
+	CHECK_EQ(b.playlist_index(), size_t{0});
+}
+
+void test_binding_follow_active() {
+	PlaylistBinding b(make_guid(10), "Locked", 3);
+
+	b.enable_follow(1);
+	CHECK(b.follow_active());
+	CHECK_EQ(b.playlist_index(), size_t{1});
+	CHECK(b.has_playlist());
+	CHECK(!b.is_missing());
+	// Stored lock info is kept while following.
+	CHECK(b.locked_guid() == make_guid(10));
+	CHECK_EQ(b.name_hint(), std::string("Locked"));
+
+	// Active playlist changes are followed.
+	b.on_active_playlist_changed(4);
+	CHECK_EQ(b.playlist_index(), size_t{4});
+	// Playlist creation before the active playlist shifts the followed index.
+	b.on_playlist_created(0);
+	CHECK_EQ(b.playlist_index(), size_t{5});
+	b.on_playlist_created(6);
+	CHECK_EQ(b.playlist_index(), size_t{5});
+	// Rename while following does not overwrite the stored hint.
+	b.on_playlist_renamed(5, "Active Renamed");
+	CHECK_EQ(b.name_hint(), std::string("Locked"));
+	// Removal of the followed (active) playlist -> missing state is NOT reported while following.
+	b.on_playlists_removing(make_mask({5}, 7), 7, 6);
+	CHECK(b.playlist_index() == kInvalidIndex);
+	CHECK(!b.is_missing());
+	// A new active playlist is picked up.
+	b.on_active_playlist_changed(2);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+
+	// Leaving follow mode freezes the currently followed playlist.
+	b.disable_follow(make_guid(42), "Active Playlist", 2);
+	CHECK(!b.follow_active());
+	CHECK_EQ(b.playlist_index(), size_t{2});
+	CHECK(b.locked_guid() == make_guid(42));
+	CHECK_EQ(b.name_hint(), std::string("Active Playlist"));
+	// Now active playlist changes are ignored.
+	b.on_active_playlist_changed(0);
+	CHECK_EQ(b.playlist_index(), size_t{2});
+	// and rename updates the frozen hint.
+	b.on_playlist_renamed(2, "Frozen");
+	CHECK_EQ(b.name_hint(), std::string("Frozen"));
+
+	// set_follow_active(true, ...) enters follow mode at the given active index.
+	b.set_follow_active(true, make_guid(42), "Active Playlist", 5);
+	CHECK(b.follow_active());
+	CHECK_EQ(b.playlist_index(), size_t{5});
+	// set_follow_active(false, ...) locks to the supplied active playlist.
+	b.set_follow_active(false, make_guid(43), "Now Locked", 5);
+	CHECK(!b.follow_active());
+	CHECK(b.locked_guid() == make_guid(43));
+	CHECK_EQ(b.name_hint(), std::string("Now Locked"));
+	CHECK_EQ(b.playlist_index(), size_t{5});
+	// Follow mode ignores try_restore (it has no meaningful missing state).
+	b.enable_follow(0);
+	CHECK(!b.try_restore(make_guid(43), "Now Locked", 1));
+}
+
+// ---------------------------------------------------------------------------------------------
+// FormatCache
+// ---------------------------------------------------------------------------------------------
+
+void fill_cache(FormatCache& cache, size_t rows, size_t cols) {
+	for (size_t r = 0; r < rows; ++r) {
+		for (size_t c = 0; c < cols; ++c) {
+			cache.put(r, c, "r" + std::to_string(r) + "c" + std::to_string(c));
+		}
+	}
+}
+
+bool has_row(const FormatCache& cache, size_t row, size_t cols) {
+	for (size_t c = 0; c < cols; ++c) {
+		if (cache.find(row, c) == nullptr) return false;
+	}
+	return true;
+}
+
+void test_cache_add() {
+	// Insert in the middle: rows before start survive, rows at/after start are dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 5, 2);
+		CHECK_EQ(cache.size(), size_t{10});
+		cache.on_items_added(2, 2);
+		CHECK_EQ(cache.size(), size_t{4});
+		CHECK(has_row(cache, 0, 2));
+		CHECK(has_row(cache, 1, 2));
+		for (size_t r = 2; r < 5; ++r) CHECK(!has_row(cache, r, 2));
+		CHECK(cache.find(0, 0) != nullptr);
+		CHECK_EQ(*cache.find(1, 1), std::string("r1c1"));
+	}
+	// Insert at the very front: everything is dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 3, 1);
+		cache.on_items_added(0, 1);
+		CHECK(cache.empty());
+	}
+	// Insert at the end: all existing rows keep their cells.
+	{
+		FormatCache cache;
+		fill_cache(cache, 3, 2);
+		cache.on_items_added(3, 4);
+		CHECK_EQ(cache.size(), size_t{6});
+		for (size_t r = 0; r < 3; ++r) CHECK(has_row(cache, r, 2));
+	}
+}
+
+void test_cache_remove() {
+	// Remove from the middle: rows before the first removed index survive, everything from there on is dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 5, 2);
+		cache.on_items_removed(make_mask({2}, 5), 5, 4);
+		CHECK_EQ(cache.size(), size_t{4});
+		CHECK(has_row(cache, 0, 2));
+		CHECK(has_row(cache, 1, 2));
+		for (size_t r = 2; r < 5; ++r) CHECK(!has_row(cache, r, 2));
+		CHECK_EQ(*cache.find(1, 0), std::string("r1c0"));
+	}
+	// Remove only the tail item: earlier rows survive, the removed row is gone.
+	{
+		FormatCache cache;
+		fill_cache(cache, 4, 2);
+		cache.on_items_removed(make_mask({3}, 4), 4, 3);
+		CHECK_EQ(cache.size(), size_t{6});
+		for (size_t r = 0; r < 3; ++r) CHECK(has_row(cache, r, 2));
+		CHECK(!has_row(cache, 3, 2));
+	}
+	// Remove a block in the middle: only rows before the block survive.
+	{
+		FormatCache cache;
+		fill_cache(cache, 6, 1);
+		cache.on_items_removed(make_mask({1, 2, 3}, 6), 6, 3);
+		CHECK_EQ(cache.size(), size_t{1});
+		CHECK(cache.find(0, 0) != nullptr);
+		CHECK(cache.find(1, 0) == nullptr);
+	}
+	// Empty mask: cache untouched.
+	{
+		FormatCache cache;
+		fill_cache(cache, 3, 2);
+		cache.on_items_removed(make_mask({}, 3), 3, 3);
+		CHECK_EQ(cache.size(), size_t{6});
+	}
+}
+
+void test_cache_reorder() {
+	// Reversal moves every row: everything is dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 4, 2);
+		const size_t order[] = {3, 2, 1, 0};
+		cache.on_items_reordered(order, 4);
+		CHECK(cache.empty());
+	}
+	// Swapping the last two rows: the rows that stayed in place keep their cells.
+	{
+		FormatCache cache;
+		fill_cache(cache, 4, 2);
+		const size_t order[] = {0, 1, 3, 2};
+		cache.on_items_reordered(order, 4);
+		CHECK_EQ(cache.size(), size_t{4});
+		CHECK(has_row(cache, 0, 2));
+		CHECK(has_row(cache, 1, 2));
+		CHECK(!has_row(cache, 2, 2));
+		CHECK(!has_row(cache, 3, 2));
+		CHECK_EQ(*cache.find(1, 1), std::string("r1c1"));
+	}
+	// Identity permutation: nothing changes.
+	{
+		FormatCache cache;
+		fill_cache(cache, 3, 2);
+		const size_t order[] = {0, 1, 2};
+		cache.on_items_reordered(order, 3);
+		CHECK_EQ(cache.size(), size_t{6});
+		for (size_t r = 0; r < 3; ++r) CHECK(has_row(cache, r, 2));
+	}
+	// Moving the first row to the end shifts rows 1..3, which therefore become invalid; only the
+	// old first row lands at index 3 (its position changed too), so everything from the first moved row on is dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 4, 1);
+		const size_t order[] = {1, 2, 3, 0};
+		cache.on_items_reordered(order, 4);
+		// Rows 1..3 moved down to 0..2, old row 0 moved to 3: all four positions changed owners.
+		CHECK(cache.empty());
+	}
+	// Tail rows beyond the new count are dropped even if they look stationary.
+	{
+		FormatCache cache;
+		fill_cache(cache, 5, 1);
+		const size_t order[] = {0, 1, 2};
+		cache.on_items_reordered(order, 3);
+		CHECK_EQ(cache.size(), size_t{3});
+		CHECK(has_row(cache, 0, 1));
+		CHECK(has_row(cache, 1, 1));
+		CHECK(has_row(cache, 2, 1));
+		CHECK(cache.find(3, 0) == nullptr);
+		CHECK(cache.find(4, 0) == nullptr);
+	}
+}
+
+void test_cache_replace_and_modified() {
+	// Replace: only the replaced rows (all of their columns) are dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 5, 3);
+		cache.on_items_replaced(make_mask({1, 3}, 5), 5);
+		CHECK_EQ(cache.size(), size_t{9});
+		CHECK(has_row(cache, 0, 3));
+		CHECK(!has_row(cache, 1, 3));
+		CHECK(has_row(cache, 2, 3));
+		CHECK(!has_row(cache, 3, 3));
+		CHECK(has_row(cache, 4, 3));
+		CHECK(cache.find(1, 0) == nullptr);
+		CHECK(cache.find(1, 2) == nullptr);
+	}
+	// Modified: same behaviour for the affected mask.
+	{
+		FormatCache cache;
+		fill_cache(cache, 4, 2);
+		cache.on_items_modified(make_mask({0}, 4), 4);
+		CHECK_EQ(cache.size(), size_t{6});
+		CHECK(!has_row(cache, 0, 2));
+		for (size_t r = 1; r < 4; ++r) CHECK(has_row(cache, r, 2));
+	}
+	// Empty replace mask: nothing dropped.
+	{
+		FormatCache cache;
+		fill_cache(cache, 3, 2);
+		cache.on_items_replaced(make_mask({}, 3), 3);
+		CHECK_EQ(cache.size(), size_t{6});
+	}
+}
+
+void test_cache_misc() {
+	FormatCache cache;
+	fill_cache(cache, 6, 1);
+	cache.invalidate_range(2, 4);
+	CHECK_EQ(cache.size(), size_t{4});
+	CHECK(cache.find(0, 0) != nullptr);
+	CHECK(cache.find(1, 0) != nullptr);
+	CHECK(cache.find(2, 0) == nullptr);
+	CHECK(cache.find(3, 0) == nullptr);
+	CHECK(cache.find(4, 0) != nullptr);
+	CHECK(cache.find(5, 0) != nullptr);
+
+	cache.invalidate_range(4, kInvalidIndex);
+	CHECK_EQ(cache.size(), size_t{2});
+
+	cache.invalidate_item(0);
+	CHECK_EQ(cache.size(), size_t{1});
+	CHECK(cache.find(0, 0) == nullptr);
+	CHECK(cache.find(1, 0) != nullptr);
+
+	cache.put(10, 3, "ten");
+	CHECK(cache.find(10, 3) != nullptr);
+	CHECK(cache.find(10, 4) == nullptr);
+	CHECK(cache.find(3, 10) == nullptr);
+
+	cache.clear();
+	CHECK(cache.empty());
+}
+
+void test_setops_basic() {
+	const std::vector<std::string> a = {"C:\\music\\a.flac", "C:\\music\\b.flac", "C:\\music\\c.flac"};
+	const std::vector<std::string> b = {"C:\\music\\b.flac", "C:\\music\\c.flac", "C:\\music\\d.flac"};
+
+	const std::vector<SetOpPick> uni = compute_set_operation(SetOperation::Union, a, b);
+	CHECK(uni == (std::vector<SetOpPick>{{false, 0}, {false, 1}, {false, 2}, {true, 2}}));
+
+	const std::vector<SetOpPick> inter = compute_set_operation(SetOperation::Intersection, a, b);
+	CHECK(inter == (std::vector<SetOpPick>{{false, 1}, {false, 2}}));
+
+	const std::vector<SetOpPick> diff = compute_set_operation(SetOperation::Difference, a, b);
+	CHECK(diff == (std::vector<SetOpPick>{{false, 0}}));
+
+	const std::vector<SetOpPick> sym = compute_set_operation(SetOperation::SymmetricDifference, a, b);
+	CHECK(sym == (std::vector<SetOpPick>{{false, 0}, {true, 2}}));
+}
+
+void test_setops_case_and_order() {
+	// Path comparison is ASCII case-insensitive; B-only elements are appended in B order.
+	const std::vector<std::string> a = {"C:\\Music\\One.flac", "C:\\Music\\Two.flac"};
+	const std::vector<std::string> b = {"c:\\music\\TWO.flac", "c:\\music\\three.flac", "c:\\music\\FOUR.flac"};
+
+	const std::vector<SetOpPick> inter = compute_set_operation(SetOperation::Intersection, a, b);
+	CHECK(inter == (std::vector<SetOpPick>{{false, 1}}));
+
+	const std::vector<SetOpPick> diff = compute_set_operation(SetOperation::Difference, a, b);
+	CHECK(diff == (std::vector<SetOpPick>{{false, 0}}));
+
+	const std::vector<SetOpPick> uni = compute_set_operation(SetOperation::Union, a, b);
+	CHECK(uni == (std::vector<SetOpPick>{{false, 0}, {false, 1}, {true, 1}, {true, 2}}));
+
+	const std::vector<SetOpPick> sym = compute_set_operation(SetOperation::SymmetricDifference, a, b);
+	CHECK(sym == (std::vector<SetOpPick>{{false, 0}, {true, 1}, {true, 2}}));
+
+	CHECK_EQ(make_track_key("C:\\Music\\AB.flac"), std::string("c:\\music\\ab.flac"));
+	// Non-ASCII bytes are left untouched.
+	CHECK_EQ(make_track_key("C:\\M\xC3\x9Csic\\x.flac"), std::string("c:\\m\xC3\x9Csic\\x.flac"));
+}
+
+void test_setops_duplicates_and_empty() {
+	// Duplicates inside one playlist collapse to the first occurrence.
+	const std::vector<std::string> a = {"x", "y", "x", "z"};
+	const std::vector<std::string> b = {"y", "x", "y", "w", "w", "q"};
+
+	const std::vector<SetOpPick> uni = compute_set_operation(SetOperation::Union, a, b);
+	CHECK(uni == (std::vector<SetOpPick>{{false, 0}, {false, 1}, {false, 3}, {true, 3}, {true, 5}}));
+
+	const std::vector<SetOpPick> inter = compute_set_operation(SetOperation::Intersection, a, b);
+	CHECK(inter == (std::vector<SetOpPick>{{false, 0}, {false, 1}}));
+
+	const std::vector<SetOpPick> diff = compute_set_operation(SetOperation::Difference, a, b);
+	CHECK(diff == (std::vector<SetOpPick>{{false, 3}}));
+
+	const std::vector<SetOpPick> sym = compute_set_operation(SetOperation::SymmetricDifference, a, b);
+	CHECK(sym == (std::vector<SetOpPick>{{false, 3}, {true, 3}, {true, 5}}));
+
+	// Empty inputs.
+	const std::vector<std::string> empty;
+	const std::vector<SetOpPick> bOnly = compute_set_operation(SetOperation::Union, empty, b);
+	CHECK(bOnly == (std::vector<SetOpPick>{{true, 0}, {true, 1}, {true, 3}, {true, 5}}));
+	CHECK(compute_set_operation(SetOperation::Intersection, empty, b).empty());
+	CHECK(compute_set_operation(SetOperation::Difference, empty, b).empty());
+	CHECK(compute_set_operation(SetOperation::SymmetricDifference, a, empty) ==
+	      (std::vector<SetOpPick>{{false, 0}, {false, 1}, {false, 3}}));
+	CHECK(compute_set_operation(SetOperation::Union, empty, empty).empty());
+
+	// Identical sets: union/intersection keep A order, difference/symmetric difference are empty.
+	const std::vector<std::string> c = {"z", "y", "x"};
+	const std::vector<std::string> d = {"X", "Y", "Z"};
+	CHECK(compute_set_operation(SetOperation::Union, c, d) == (std::vector<SetOpPick>{{false, 0}, {false, 1}, {false, 2}}));
+	CHECK(compute_set_operation(SetOperation::Intersection, c, d) == (std::vector<SetOpPick>{{false, 0}, {false, 1}, {false, 2}}));
+	CHECK(compute_set_operation(SetOperation::Difference, c, d).empty());
+	CHECK(compute_set_operation(SetOperation::SymmetricDifference, c, d).empty());
+}
+
+} // namespace
+
+int main() {
+	test_config_defaults();
+	test_config_roundtrip();
+	test_config_truncated();
+	test_config_unknown_version();
+	test_config_trailing_bytes();
+	test_config_corrupt();
+	test_config_width_clamp_and_utf8();
+
+	test_binding_lock_and_initial_state();
+	test_binding_playlist_created();
+	test_binding_reorder();
+	test_binding_remove();
+	test_binding_rename_and_restore();
+	test_binding_follow_active();
+
+	test_cache_add();
+	test_cache_remove();
+	test_cache_reorder();
+	test_cache_replace_and_modified();
+	test_cache_misc();
+
+	test_setops_basic();
+	test_setops_case_and_order();
+	test_setops_duplicates_and_empty();
+
+	if (g_failures != 0) {
+		std::fprintf(stderr, "%d of %d checks FAILED\n", g_failures, g_checks);
+		return 1;
+	}
+	std::printf("All %d checks passed.\n", g_checks);
+	return 0;
+}

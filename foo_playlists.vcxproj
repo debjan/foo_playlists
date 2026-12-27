@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{B3E7A1D2-5C4F-4B8A-9D6E-7F1A2C3B4D5E}</ProjectGuid>
+    <RootNamespace>foo_playlists</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros">
+    <!-- Point FB2KSDK at the extracted foobar2000 SDK (the directory containing foobar2000\, pfc\, libPPUI\). -->
+    <FB2KSDK Condition="'$(FB2KSDK)' == ''">$(FB2K_SDK)</FB2KSDK>
+    <!-- Point WTLROOT at the WTL root directory (the directory containing Include\). -->
+    <WTLROOT Condition="'$(WTLROOT)' == ''">$(FB2KSDK)\WTL</WTLROOT>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>foo_playlists</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>foo_playlists</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <DisableSpecificWarnings>4100;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;_WINDLL;UNICODE;_UNICODE;NDEBUG;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>false</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(FB2KSDK)\foobar2000;$(FB2KSDK)\libPPUI;$(FB2KSDK);$(WTLROOT)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <Optimization>Disabled</Optimization>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>shared-x64.lib;foobar2000_SDK.lib;pfc.lib;foobar2000_component_client.lib;user32.lib;ole32.lib;oleaut32.lib;advapi32.lib;shell32.lib;gdi32.lib;gdiplus.lib;comctl32.lib;uxtheme.lib;oleacc.lib;msimg32.lib;dwmapi.lib;uuid.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(FB2KSDK)\foobar2000\shared;$(FB2KSDK)\foobar2000\SDK\x64\Release;$(FB2KSDK)\pfc\x64\Release;$(FB2KSDK)\foobar2000\foobar2000_component_client\x64\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <ImportLibrary>$(IntDir)$(TargetName).lib</ImportLibrary>
+    </Link>
+    <ResourceCompile>
+      <PreprocessorDefinitions>UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Culture>0x0409</Culture>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <DisableSpecificWarnings>4100;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;_WINDLL;UNICODE;_UNICODE;NDEBUG;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>false</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(FB2KSDK)\foobar2000;$(FB2KSDK)\libPPUI;$(FB2KSDK);$(WTLROOT)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <AdditionalDependencies>shared-x64.lib;foobar2000_SDK.lib;pfc.lib;foobar2000_component_client.lib;user32.lib;ole32.lib;oleaut32.lib;advapi32.lib;shell32.lib;gdi32.lib;gdiplus.lib;comctl32.lib;uxtheme.lib;oleacc.lib;msimg32.lib;dwmapi.lib;uuid.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(FB2KSDK)\foobar2000\shared;$(FB2KSDK)\foobar2000\SDK\x64\Release;$(FB2KSDK)\pfc\x64\Release;$(FB2KSDK)\foobar2000\foobar2000_component_client\x64\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <ImportLibrary>$(IntDir)$(TargetName).lib</ImportLibrary>
+    </Link>
+    <ResourceCompile>
+      <PreprocessorDefinitions>UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Culture>0x0409</Culture>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="src\columns_dialog.h" />
+    <ClInclude Include="src\locked_playlist_element.h" />
+    <ClInclude Include="src\playlist_binding.h" />
+    <ClInclude Include="src\playlist_config.h" />
+    <ClInclude Include="src\playlist_setops.h" />
+    <ClInclude Include="src\resource.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\columns_dialog.cpp" />
+    <ClCompile Include="src\locked_playlist_element.cpp" />
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\playlist_binding.cpp" />
+    <ClCompile Include="src\playlist_config.cpp" />
+    <!-- SDK / libPPUI sources required by CListControl (WTL-backed). Compiled with warnings disabled so /W4 stays clean for our code. -->
+    <ClCompile Include="$(FB2KSDK)\foobar2000\helpers\DarkMode.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <ObjectFileName>$(IntDir)helpers_DarkMode.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\listview_helper.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\AutoComplete.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\clipboard.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListAccessible.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListControl-Cells.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListControl-Subst.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListControl.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListControlHeaderImpl.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListControlTruncationTooltipImpl.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CListControlWithSelection.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\CMiddleDragImpl.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\DarkMode.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <ObjectFileName>$(IntDir)ppui_DarkMode.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\GDIUtils.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\gdiplus_helpers.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\IDataObjectUtils.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\InPlaceCombo.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\InPlaceEdit.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\InPlaceEditTable.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\PaintUtils.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\TypeFind.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\win32_utility.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\libPPUI\wtl-pp.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\foo_playlists.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="tests\core_tests.cpp" />
+    <None Include="PLAN.md" />
+    <None Include="README.md" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+  <Target Name="CheckSdk" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(FB2KSDK)' == ''" Text="FB2KSDK is not set. Set the FB2K_SDK environment variable or pass /p:FB2KSDK=&lt;path-to-sdk&gt;." />
+    <Error Condition="!Exists('$(FB2KSDK)\foobar2000\SDK\foobar2000-all.h')" Text="FB2KSDK does not look like a foobar2000 SDK directory: $(FB2KSDK)" />
+  </Target>
+  <Target Name="CheckWtl" BeforeTargets="PrepareForBuild" DependsOnTargets="CheckSdk">
+    <Error Condition="'$(WTLROOT)' == ''" Text="WTLROOT is not set. Pass /p:WTLROOT=&lt;path-to-wtl&gt;." />
+    <Error Condition="!Exists('$(WTLROOT)\Include\atlapp.h')" Text="WTLROOT does not look like a WTL directory (missing Include\atlapp.h): $(WTLROOT)" />
+  </Target>
+  <!-- Package the Release DLL as a .fb2k-component (ZIP archive with the DLL at its root). -->
+  <Target Name="PackageComponent" AfterTargets="Build" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <PropertyGroup>
+      <ComponentPackage>$(OutDir)$(TargetName).fb2k-component</ComponentPackage>
+    </PropertyGroup>
+    <Delete Files="$(ComponentPackage)" />
+    <Exec Command="powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference = 'Stop'; Compress-Archive -LiteralPath '$(TargetPath)' -DestinationPath '$(ComponentPackage)' -CompressionLevel Optimal&quot;" />
+    <Message Importance="high" Text="Packaged component: $(ComponentPackage)" />
+  </Target>
+</Project>
