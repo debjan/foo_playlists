@@ -48,6 +48,7 @@ public:
 
 protected:
 	void RenderBackground(CDCHandle dc, CRect const& rc) override;
+	bool OnColumnHeaderDrag(t_size index, t_size newPos) override;
 	LRESULT OnContextMenuMsg(UINT, WPARAM, LPARAM, BOOL& bHandled);
 	LRESULT OnFocusMsg(UINT, WPARAM, LPARAM, BOOL& bHandled);
 };
@@ -97,12 +98,14 @@ public:
 		MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
 		MESSAGE_HANDLER(WM_SETFOCUS, OnSetFocus)
 		MESSAGE_HANDLER(kMsgDeferredRefresh, OnDeferredRefresh)
+		MESSAGE_HANDLER(kMsgCommitColumnOrder, OnCommitColumnOrder)
 	END_MSG_MAP()
 
 	friend class CLockedPlaylistList;
 
 private:
 	static constexpr UINT kMsgDeferredRefresh = WM_APP + 17;
+	static constexpr UINT kMsgCommitColumnOrder = WM_APP + 18;
 
 	// Context menu command ids (also used by the edit-mode menu).
 	enum : unsigned {
@@ -135,6 +138,7 @@ private:
 	LRESULT OnCaptureChanged(UINT, WPARAM, LPARAM, BOOL& bHandled);
 	LRESULT OnSetFocus(UINT, WPARAM, LPARAM, BOOL& bHandled);
 	LRESULT OnDeferredRefresh(UINT, WPARAM, LPARAM, BOOL& bHandled);
+	LRESULT OnCommitColumnOrder(UINT, WPARAM, LPARAM, BOOL& bHandled);
 
 	// --- list hooks (called by CLockedPlaylistList / IListControlOwnerDataSource) ----------------
 	size_t listGetItemCount(ctx_t) override;
@@ -191,6 +195,8 @@ private:
 	// --- columns / formatting --------------------------------------------------------------------
 	void compile_columns();
 	void apply_columns_to_list();
+	void on_column_order_dragged();
+	void commit_pending_column_order();
 	void commit_columns(const std::vector<ColumnSpec>& columns);
 	void open_columns_dialog();
 	pfc::string8 format_cell(size_t item, size_t subItem);
@@ -239,6 +245,7 @@ private:
 	bool m_internalReorder = false;
 	bool m_internalRemove = false;
 	bool m_suppressColumnSync = false;
+	bool m_columnOrderCommitPending = false;
 	bool m_hasEditContext = false;
 	t_uint32 m_editContextId = 0;
 	size_t m_editContextPlaylist = kInvalidIndex;

@@ -155,6 +155,18 @@ LRESULT CLockedPlaylistList::OnFocusMsg(UINT msg, WPARAM, LPARAM, BOOL& bHandled
     return 0;
 }
 
+bool CLockedPlaylistList::OnColumnHeaderDrag(t_size index, t_size newPos) {
+    const size_t count = GetColumnCount();
+    // Returning TRUE prevents the header control from applying its own automatic placement; we apply
+    // the explicit order ourselves (or reject an invalid drop).
+    if (count == 0 || index >= count || newPos >= count) return true;
+    if (GetSubItemOrder(index) == newPos) return true;
+    if (Base::OnColumnHeaderDrag(index, newPos) && m_owner != nullptr) {
+        m_owner->on_column_order_dragged();
+    }
+    return true;
+}
+
 // ================================================================================================
 // Factory metadata
 // ================================================================================================
@@ -236,6 +248,7 @@ CRect CLockedPlaylistElement::picker_rect() const {
 LRESULT CLockedPlaylistElement::OnCreate(UINT, WPARAM, LPARAM, BOOL& bHandled) {
     bHandled = TRUE;
     m_destroying = false;
+    m_columnOrderCommitPending = false;
 
     CRect rcClient;
     GetClientRect(&rcClient);
@@ -271,6 +284,7 @@ LRESULT CLockedPlaylistElement::OnCreate(UINT, WPARAM, LPARAM, BOOL& bHandled) {
 LRESULT CLockedPlaylistElement::OnDestroy(UINT, WPARAM, LPARAM, BOOL& bHandled) {
     bHandled = TRUE;
     m_destroying = true;
+    m_columnOrderCommitPending = false;
     m_headerPressed = false;
     release_edit_context();
     if (m_selectionHolder.is_valid()) m_selectionHolder.release();
@@ -382,6 +396,12 @@ LRESULT CLockedPlaylistElement::OnDeferredRefresh(UINT, WPARAM, LPARAM, BOOL& bH
     return 0;
 }
 
+LRESULT CLockedPlaylistElement::OnCommitColumnOrder(UINT, WPARAM, LPARAM, BOOL& bHandled) {
+    bHandled = TRUE;
+    commit_pending_column_order();
+    return 0;
+}
+
 void CLockedPlaylistElement::layout_children() {
     if (!m_list.IsWindow()) return;
     CRect rc;
@@ -404,6 +424,7 @@ void CLockedPlaylistElement::apply_fonts() {
 // ================================================================================================
 
 void CLockedPlaylistElement::set_configuration(ui_element_config::ptr config) {
+    m_columnOrderCommitPending = false;
     m_cfg = deserialize_config(config.is_valid() ? static_cast<const uint8_t*>(config->get_data()) : nullptr,
                                config.is_valid() ? config->get_data_size() : 0);
     if (m_cfg.columns.empty()) m_cfg.columns = make_default_columns();
@@ -421,6 +442,7 @@ void CLockedPlaylistElement::set_configuration(ui_element_config::ptr config) {
 }
 
 ui_element_config::ptr CLockedPlaylistElement::get_configuration() {
+    commit_pending_column_order();
     persist_binding_to_config();
     const std::vector<uint8_t> blob = serialize_config(m_cfg);
     return ui_element_config::g_create(kElementGuid, blob.data(), static_cast<t_size>(blob.size()));
@@ -1181,7 +1203,7 @@ void CLockedPlaylistElement::compile_columns() {
 void CLockedPlaylistElement::apply_columns_to_list() {
     if (!m_list.IsWindow()) return;
     m_suppressColumnSync = true;
-    if (!m_list.IsHeaderEnabled()) m_list.InitializeHeaderCtrl(HDS_FULLDRAG);
+    if (!m_list.IsHeaderEnabled()) m_list.InitializeHeaderCtrl(HDS_FULLDRAG | HDS_DRAGDROP);
     m_list.ResetColumns(false);
     m_visibleCols.clear();
     for (size_t i = 0; i < m_columns.size(); ++i) {
@@ -1200,6 +1222,30 @@ void CLockedPlaylistElement::apply_columns_to_list() {
     m_suppressColumnSync = false;
     m_cache.clear();
     m_list.Invalidate();
+}
+
+void CLockedPlaylistElement::on_column_order_dragged() {
+    if (!is_ready() || m_columnOrderCommitPending) return;
+    m_columnOrderCommitPending = true;
+    if (!PostMessage(kMsgCommitColumnOrder)) m_columnOrderCommitPending = false;
+}
+
+void CLockedPlaylistElement::commit_pending_column_order() {
+    if (!m_columnOrderCommitPending) return;
+    m_columnOrderCommitPending = false;
+    if (!is_ready() || !m_list.IsHeaderEnabled()) return;
+
+    const size_t visibleCount = m_visibleCols.size();
+    if (visibleCount == 0) return;
+    std::vector<size_t> displayOrder(visibleCount, kInvalidIndex);
+    for (size_t subItem = 0; subItem < visibleCount; ++subItem) {
+        const size_t pos = m_list.GetSubItemOrder(subItem);
+        if (pos >= visibleCount || displayOrder[pos] != kInvalidIndex) return;
+        displayOrder[pos] = subItem;
+    }
+    if (!apply_visible_column_order(m_cfg.columns, displayOrder)) return;
+    compile_columns();
+    apply_columns_to_list();
 }
 
 void CLockedPlaylistElement::commit_columns(const std::vector<ColumnSpec>& columns) {

@@ -67,6 +67,11 @@ inline constexpr uint32_t kMaxColumnWidth = 4096;
 std::vector<ColumnSpec> make_default_columns();
 PlaylistConfig make_default_config();
 
+// Reorders visible columns according to display_order: display_order[newPos] is the index into the
+// current visible column sequence of the column to show at newPos. Hidden columns keep their slots.
+// Returns true if the column order changed; leaves columns untouched for invalid permutations.
+bool apply_visible_column_order(std::vector<ColumnSpec>& columns, const std::vector<size_t>& display_order);
+
 // Width clamped to [kMinColumnWidth, kMaxColumnWidth].
 uint32_t clamp_column_width(uint32_t width) noexcept;
 

@@ -142,6 +142,70 @@ void test_config_defaults() {
 	}
 }
 
+void test_config_visible_column_order() {
+	auto make_col = [](const char* title, bool visible) {
+		ColumnSpec col;
+		col.title = title;
+		col.format = "%title%";
+		col.visible = visible;
+		return col;
+	};
+
+	{
+		std::vector<ColumnSpec> cols = make_default_columns();
+		const std::vector<ColumnSpec> original = cols;
+		// Drag Title (visible position 3) to the front.
+		CHECK(apply_visible_column_order(cols, {3, 0, 1, 2, 4, 5}));
+		CHECK_EQ(cols.size(), size_t{6});
+		CHECK_EQ(cols[0].title, std::string("Title"));
+		CHECK_EQ(cols[1].title, std::string("Playing"));
+		CHECK_EQ(cols[2].title, std::string("#"));
+		CHECK_EQ(cols[3].title, std::string("Artist"));
+		CHECK_EQ(cols[4].title, std::string("Album"));
+		CHECK_EQ(cols[5].title, std::string("Duration"));
+		CHECK(cols[0].kind == ColumnKind::TitleFormat);
+		CHECK(cols[1].kind == ColumnKind::PlayingIndicator);
+		CHECK_EQ(cols[0].format, original[3].format);
+
+		// Drag Playing (now position 1) to the end, then restore the original order.
+		CHECK(apply_visible_column_order(cols, {0, 2, 3, 4, 5, 1}));
+		CHECK_EQ(cols[5].title, std::string("Playing"));
+		CHECK(apply_visible_column_order(cols, {5, 1, 2, 0, 3, 4}));
+		CHECK(cols == original);
+
+		// Identity and already-applied orders report no change.
+		CHECK(!apply_visible_column_order(cols, {0, 1, 2, 3, 4, 5}));
+		CHECK(cols == original);
+	}
+	{
+		// Hidden columns keep their slots while visible columns are permuted around them.
+		std::vector<ColumnSpec> cols = {
+		    make_col("A", true), make_col("X", false), make_col("B", true), make_col("Y", false), make_col("C", true)};
+		CHECK(apply_visible_column_order(cols, {2, 0, 1}));
+		CHECK_EQ(cols[0].title, std::string("C"));
+		CHECK_EQ(cols[1].title, std::string("X"));
+		CHECK_EQ(cols[2].title, std::string("A"));
+		CHECK_EQ(cols[3].title, std::string("Y"));
+		CHECK_EQ(cols[4].title, std::string("B"));
+		CHECK(!cols[1].visible);
+		CHECK(!cols[3].visible);
+	}
+	{
+		// Invalid permutations leave the columns untouched.
+		std::vector<ColumnSpec> cols = {make_col("A", true), make_col("X", false), make_col("B", true), make_col("C", true)};
+		const std::vector<ColumnSpec> original = cols;
+		CHECK(!apply_visible_column_order(cols, {0, 1}));      // wrong visible count
+		CHECK(!apply_visible_column_order(cols, {0, 1, 3}));   // out of range visible index
+		CHECK(!apply_visible_column_order(cols, {0, 0, 2}));   // duplicate visible index
+		CHECK(cols == original);
+
+		std::vector<ColumnSpec> allHidden = {make_col("X", false), make_col("Y", false)};
+		const std::vector<ColumnSpec> hiddenOriginal = allHidden;
+		CHECK(!apply_visible_column_order(allHidden, {}));
+		CHECK(allHidden == hiddenOriginal);
+	}
+}
+
 void test_config_roundtrip() {
 	{
 		const PlaylistConfig def = make_default_config();
@@ -853,6 +917,7 @@ void test_setops_duplicates_and_empty() {
 
 int main() {
 	test_config_defaults();
+	test_config_visible_column_order();
 	test_config_roundtrip();
 	test_config_truncated();
 	test_config_unknown_version();

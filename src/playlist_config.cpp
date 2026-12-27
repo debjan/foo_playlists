@@ -195,6 +195,40 @@ PlaylistConfig make_default_config() {
 	return cfg;
 }
 
+bool apply_visible_column_order(std::vector<ColumnSpec>& columns, const std::vector<size_t>& display_order) {
+	std::vector<size_t> slots;
+	std::vector<ColumnSpec> visible;
+	slots.reserve(columns.size());
+	visible.reserve(columns.size());
+	for (size_t i = 0; i < columns.size(); ++i) {
+		if (!columns[i].visible) continue;
+		slots.push_back(i);
+		visible.push_back(columns[i]);
+	}
+	if (display_order.size() != visible.size()) return false;
+
+	std::vector<uint8_t> seen(visible.size(), 0);
+	std::vector<ColumnSpec> reordered;
+	reordered.reserve(visible.size());
+	for (const size_t old_pos : display_order) {
+		if (old_pos >= visible.size() || seen[old_pos] != 0) return false;
+		seen[old_pos] = 1;
+		reordered.push_back(visible[old_pos]);
+	}
+
+	bool changed = false;
+	for (size_t i = 0; i < reordered.size(); ++i) {
+		if (!(reordered[i] == visible[i])) {
+			changed = true;
+			break;
+		}
+	}
+	if (!changed) return false;
+
+	for (size_t i = 0; i < slots.size(); ++i) columns[slots[i]] = std::move(reordered[i]);
+	return true;
+}
+
 std::vector<uint8_t> serialize_config(const PlaylistConfig& config) {
 	std::vector<uint8_t> out;
 	out.reserve(64);
