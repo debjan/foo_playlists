@@ -49,8 +49,14 @@ public:
 protected:
 	void RenderBackground(CDCHandle dc, CRect const& rc) override;
 	bool OnColumnHeaderDrag(t_size index, t_size newPos) override;
+	cellType_t GetCellType(size_t item, size_t subItem) const override;
+	bool GetSubItemText(size_t item, size_t subItem, pfc::string_base& out) const override;
+	size_t EvalTypeFind() override;
 	LRESULT OnContextMenuMsg(UINT, WPARAM, LPARAM, BOOL& bHandled);
 	LRESULT OnFocusMsg(UINT, WPARAM, LPARAM, BOOL& bHandled);
+
+private:
+	mutable bool m_stripColorCodes = false;
 };
 
 class CLockedPlaylistElement : public ui_element_instance,

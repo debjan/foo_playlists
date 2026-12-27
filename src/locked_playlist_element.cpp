@@ -3,6 +3,7 @@
 #include "columns_dialog.h"
 
 #include <helpers/atl-misc.h>
+#include <libPPUI/CListControl-Cells.h>
 
 #include <algorithm>
 #include <cmath>
@@ -165,6 +166,25 @@ bool CLockedPlaylistList::OnColumnHeaderDrag(t_size index, t_size newPos) {
         m_owner->on_column_order_dragged();
     }
     return true;
+}
+
+CListControl::cellType_t CLockedPlaylistList::GetCellType(size_t, size_t) const {
+    return &PFC_SINGLETON(CListCell_TextColors);
+}
+
+bool CLockedPlaylistList::GetSubItemText(size_t item, size_t subItem, pfc::string_base& out) const {
+    if (!Base::GetSubItemText(item, subItem, out)) return false;
+    if (m_stripColorCodes) {
+        pfc::string_formatter stripped;
+        PaintUtils::TextOutColors_StripCodes(stripped, out);
+        out = stripped;
+    }
+    return true;
+}
+
+size_t CLockedPlaylistList::EvalTypeFind() {
+    pfc::vartoggle_t<bool> scope(m_stripColorCodes, true);
+    return Base::EvalTypeFind();
 }
 
 // ================================================================================================
@@ -811,13 +831,22 @@ pfc::string8 CLockedPlaylistElement::listGetSubItemText(ctx_t, size_t item, size
 }
 
 pfc::string8 CLockedPlaylistElement::listGetAccText(ctx_t, size_t item) {
+    pfc::string8 raw;
+    bool found = false;
     for (size_t sub = 0; sub < m_visibleCols.size(); ++sub) {
         const size_t columnIndex = m_visibleCols[sub];
         if (columnIndex < m_columns.size() && m_columns[columnIndex].spec.kind == ColumnKind::TitleFormat) {
-            return format_cell(item, sub);
+            raw = format_cell(item, sub);
+            found = true;
+            break;
         }
     }
-    return m_visibleCols.empty() ? pfc::string8() : format_cell(item, 0);
+    if (!found && !m_visibleCols.empty()) {
+        raw = format_cell(item, 0);
+    }
+    pfc::string_formatter clean;
+    PaintUtils::TextOutColors_StripCodes(clean, raw);
+    return pfc::string8(clean.c_str(), clean.length());
 }
 
 bool CLockedPlaylistElement::listCanReorderItems(ctx_t) {
@@ -1188,11 +1217,13 @@ void CLockedPlaylistElement::compile_columns() {
     m_columns.clear();
     m_columns.reserve(m_cfg.columns.size());
     auto compiler = titleformat_compiler::get();
+    pfc::string8 imported;
     for (const ColumnSpec& spec : m_cfg.columns) {
         CompiledColumn compiled;
         compiled.spec = spec;
         if (spec.kind == ColumnKind::TitleFormat && compiler.is_valid()) {
-            if (!compiler->compile(compiled.script, spec.format.c_str())) {
+            PaintUtils::TextOutColors_ImportScript(imported, spec.format.c_str());
+            if (!compiler->compile(compiled.script, imported.c_str())) {
                 compiled.script.release();
             }
         }
