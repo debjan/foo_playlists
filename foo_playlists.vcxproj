@@ -123,6 +123,7 @@
     <ClInclude Include="src\column_library.h" />
     <ClInclude Include="src\column_library_store.h" />
     <ClInclude Include="src\columns_dialog.h" />
+    <ClInclude Include="src\component_settings.h" />
     <ClInclude Include="src\locked_playlist_element.h" />
     <ClInclude Include="src\playlist_binding.h" />
     <ClInclude Include="src\playlist_column_provider.h" />
@@ -134,6 +135,7 @@
     <ClCompile Include="src\column_library.cpp" />
     <ClCompile Include="src\column_library_store.cpp" />
     <ClCompile Include="src\columns_dialog.cpp" />
+    <ClCompile Include="src\component_settings.cpp" />
     <ClCompile Include="src\locked_playlist_element.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\playlist_binding.cpp" />

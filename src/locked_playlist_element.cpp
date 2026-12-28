@@ -2,6 +2,7 @@
 
 #include "column_library_store.h"
 #include "columns_dialog.h"
+#include "component_settings.h"
 
 #include <helpers/atl-misc.h>
 #include <libPPUI/CListControl-Cells.h>
@@ -735,6 +736,7 @@ void CLockedPlaylistElement::lock_to_playlist(size_t index) {
     persist_binding_to_config();
     m_playlistIndex = index;
     reload_after_binding_change();
+    if (is_ready() && ::GetFocus() == m_list.m_hWnd) activate_bound_playlist();
 }
 
 void CLockedPlaylistElement::set_follow_active(bool follow) {
@@ -846,9 +848,19 @@ void CLockedPlaylistElement::push_selection_to_playlist() {
     m_syncingSelection = prev;
 }
 
+void CLockedPlaylistElement::activate_bound_playlist() {
+    if (!activate_playlist_on_view_focus() || !has_playlist()) return;
+    auto pm = playlist_manager::get();
+    if (pm->get_active_playlist() == m_playlistIndex) return;
+    pm->set_active_playlist(m_playlistIndex);
+}
+
 void CLockedPlaylistElement::push_focus_to_playlist() {
     if (!has_playlist()) return;
     auto pm = playlist_manager::get();
+    // Playback follows cursor uses the active playlist's focus item; make the view's playlist active when
+    // the user moves the cursor in it, as the built-in playlist view does.
+    activate_bound_playlist();
     const size_t listFocus = m_list.GetFocusItem(); // SIZE_MAX when no item has focus, same sentinel as playlist_manager
     const size_t plFocus = pm->playlist_get_focus_item(m_playlistIndex);
     if (listFocus == plFocus) return;
@@ -1033,6 +1045,7 @@ bool CLockedPlaylistElement::listRemoveItems(ctx_t, pfc::bit_array const& mask) 
 
 void CLockedPlaylistElement::listItemAction(ctx_t, size_t item) {
     if (!has_playlist() || item >= m_list.GetItemCount()) return;
+    activate_bound_playlist();
     playlist_manager::get()->playlist_execute_default_action(m_playlistIndex, item);
 }
 
@@ -1110,6 +1123,7 @@ bool CLockedPlaylistElement::listKeyDown(ctx_t, UINT nChar, UINT nRepCnt, UINT n
 void CLockedPlaylistElement::on_list_focus_changed(bool focused) {
     if (!is_ready()) return;
     if (focused) {
+        activate_bound_playlist();
         refresh_edit_context_for_focus();
         refresh_selection_holder();
     } else {

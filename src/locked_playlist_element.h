@@ -209,6 +209,7 @@ private:
 	void reload_after_binding_change();
 	void sync_selection_from_playlist();
 	void push_selection_to_playlist();
+	void activate_bound_playlist();
 	void push_focus_to_playlist();
 	void refresh_selection_holder();
 	void refresh_edit_context_for_focus();
