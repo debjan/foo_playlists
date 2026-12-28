@@ -78,7 +78,7 @@ private:
 	void add_new_column();
 	void add_library_column(const ColumnLibraryEntry& entry);
 	void add_provider_column(const ProvidedColumn& column);
-	void append_column(const ColumnSpec& spec);
+	void append_column(const ColumnSpec& spec, bool force_new_library_entry);
 	void ensure_library_link(ColumnSpec& spec);
 	bool is_column_default(const ColumnSpec& spec) const;
 	void set_column_default(ColumnSpec& spec, bool isDefault);

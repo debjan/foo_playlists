@@ -415,6 +415,16 @@ bool CColumnsDialog::commit_fields(int row) {
     if (alignment >= 0 && alignment <= 2) spec.alignment = static_cast<ColumnAlignment>(alignment);
 
     spec.visible = ::IsDlgButtonChecked(m_hWnd, IDC_COL_VISIBLE) == BST_CHECKED;
+
+    // Keep the linked library entry's definition in sync while editing
+    if (ColumnLibraryEntry* entry = find_library_entry(m_library, spec.library_id)) {
+        entry->title = spec.title;
+        entry->format = spec.format;
+        entry->width_dpi96 = spec.width_dpi96;
+        entry->alignment = spec.alignment;
+        entry->kind = spec.kind;
+    }
+
     set_column_default(spec, ::IsDlgButtonChecked(m_hWnd, IDC_COL_DEFAULT) == BST_CHECKED);
     return true;
 }
@@ -541,9 +551,13 @@ void CColumnsDialog::set_column_default(ColumnSpec& spec, bool isDefault) {
     if (entry != nullptr) entry->is_default = isDefault;
 }
 
-void CColumnsDialog::append_column(const ColumnSpec& spec) {
+void CColumnsDialog::append_column(const ColumnSpec& spec, bool force_new_library_entry) {
     ColumnSpec linked = spec;
-    ensure_library_link(linked);
+    if (force_new_library_entry) {
+        linked.library_id = add_library_entry(m_library, linked);
+    } else {
+        ensure_library_link(linked);
+    }
     m_columns.push_back(linked);
 
     const int newRow = static_cast<int>(m_columns.size()) - 1;
@@ -566,7 +580,9 @@ void CColumnsDialog::add_new_column() {
     spec.visible = true;
     spec.kind = ColumnKind::TitleFormat;
     spec.library_id = 0;
-    append_column(spec);
+    // Each new column starts with the same placeholder definition, so it must get its own library
+    // entry up front instead of matching an earlier placeholder entry.
+    append_column(spec, true);
 }
 
 void CColumnsDialog::add_library_column(const ColumnLibraryEntry& entry) {
@@ -578,7 +594,7 @@ void CColumnsDialog::add_library_column(const ColumnLibraryEntry& entry) {
     spec.visible = true;
     spec.kind = entry.kind;
     spec.library_id = entry.id;
-    append_column(spec);
+    append_column(spec, false);
 }
 
 void CColumnsDialog::add_provider_column(const ProvidedColumn& column) {
@@ -590,7 +606,7 @@ void CColumnsDialog::add_provider_column(const ProvidedColumn& column) {
     spec.visible = true;
     spec.kind = ColumnKind::TitleFormat;
     spec.library_id = 0;
-    append_column(spec);
+    append_column(spec, false);
 }
 
 void CColumnsDialog::remove_column(int row) {
