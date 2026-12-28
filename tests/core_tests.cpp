@@ -486,6 +486,7 @@ void test_column_library_defaults() {
 	uint32_t maxId = 0;
 	for (size_t i = 0; i < lib.entries.size(); ++i) {
 		CHECK(lib.entries[i].id != 0);
+		CHECK(lib.entries[i].is_default);
 		if (lib.entries[i].id > maxId) maxId = lib.entries[i].id;
 		for (size_t j = i + 1; j < lib.entries.size(); ++j) {
 			CHECK(lib.entries[i].id != lib.entries[j].id);
@@ -508,8 +509,10 @@ void test_column_library_defaults() {
 
 void test_column_library_serialize() {
 	ColumnLibrary lib;
-	lib.entries.push_back(ColumnLibraryEntry{1, "Artist", "%artist%", 160, ColumnAlignment::Left, ColumnKind::TitleFormat});
-	lib.entries.push_back(ColumnLibraryEntry{7, "Playing", "", 28, ColumnAlignment::Center, ColumnKind::PlayingIndicator});
+	lib.entries.push_back(
+	    ColumnLibraryEntry{1, "Artist", "%artist%", 160, ColumnAlignment::Left, ColumnKind::TitleFormat, true});
+	lib.entries.push_back(
+	    ColumnLibraryEntry{7, "Playing", "", 28, ColumnAlignment::Center, ColumnKind::PlayingIndicator, false});
 	lib.next_id = 8;
 
 	const std::vector<uint8_t> blob = serialize_column_library(lib);
@@ -542,7 +545,7 @@ void test_column_library_serialize() {
 	}
 	const size_t widthOffset =
 	    12 + 4 + 4 + std::string("Artist").size() + 4 + std::string("%artist%").size();
-	const size_t secondIdOffset = widthOffset + 4 + 1 + 1;
+	const size_t secondIdOffset = widthOffset + 4 + 1 + 1 + 1;
 	{
 		// Duplicate entry id is rejected.
 		auto b = blob;
@@ -563,6 +566,34 @@ void test_column_library_serialize() {
 		b = blob;
 		b[widthOffset + 5] = 2; // kind out of range
 		CHECK(deserialize_column_library(b) == def);
+		b = blob;
+		b[widthOffset + 6] = 2; // default flag out of range
+		CHECK(deserialize_column_library(b) == def);
+	}
+
+	// Version 1 blobs lack the default flag; built-in default definitions become default columns.
+	std::vector<uint8_t> v1;
+	append_u32(v1, 1);
+	append_u32(v1, 3);
+	append_u32(v1, 2);
+	append_u32(v1, 1);
+	append_string(v1, "Artist");
+	append_string(v1, "%artist%");
+	append_u32(v1, 160);
+	append_u8(v1, static_cast<uint8_t>(ColumnAlignment::Left));
+	append_u8(v1, static_cast<uint8_t>(ColumnKind::TitleFormat));
+	append_u32(v1, 2);
+	append_string(v1, "Rating");
+	append_string(v1, "%rating%");
+	append_u32(v1, 50);
+	append_u8(v1, static_cast<uint8_t>(ColumnAlignment::Right));
+	append_u8(v1, static_cast<uint8_t>(ColumnKind::TitleFormat));
+	const ColumnLibrary migrated = deserialize_column_library(v1);
+	CHECK_EQ(migrated.entries.size(), size_t{2});
+	if (migrated.entries.size() == 2) {
+		CHECK(migrated.entries[0].is_default);
+		CHECK(!migrated.entries[1].is_default);
+		CHECK_EQ(migrated.entries[1].title, std::string("Rating"));
 	}
 }
 
@@ -622,6 +653,54 @@ void test_column_library_link_and_sync() {
 	sync_library_from_columns(full, overflow);
 	CHECK_EQ(overflow[0].library_id, uint32_t{0});
 	CHECK_EQ(full.entries.size(), size_t{kMaxLibraryColumns});
+}
+
+void test_column_library_default_columns() {
+	const ColumnLibrary defaults = make_default_column_library();
+	const std::vector<ColumnSpec> builtIn = make_default_columns();
+	const std::vector<ColumnSpec> fromDefaults = make_default_columns_from_library(defaults);
+	CHECK_EQ(fromDefaults.size(), builtIn.size());
+	for (size_t i = 0; i < fromDefaults.size() && i < builtIn.size(); ++i) {
+		CHECK_EQ(fromDefaults[i].title, builtIn[i].title);
+		CHECK_EQ(fromDefaults[i].format, builtIn[i].format);
+		CHECK_EQ(fromDefaults[i].width_dpi96, builtIn[i].width_dpi96);
+		CHECK(fromDefaults[i].alignment == builtIn[i].alignment);
+		CHECK(fromDefaults[i].kind == builtIn[i].kind);
+		CHECK(fromDefaults[i].visible);
+		CHECK(fromDefaults[i].library_id == defaults.entries[i].id);
+	}
+
+	ColumnLibrary lib = defaults;
+	ColumnLibraryEntry* artist = nullptr;
+	for (ColumnLibraryEntry& entry : lib.entries) {
+		if (entry.title == "Artist") artist = &entry;
+	}
+	CHECK(artist != nullptr);
+	if (artist != nullptr) artist->is_default = false;
+
+	ColumnSpec rating;
+	rating.title = "Rating";
+	rating.format = "%rating%";
+	rating.width_dpi96 = 50;
+	rating.alignment = ColumnAlignment::Right;
+	rating.kind = ColumnKind::TitleFormat;
+	const uint32_t ratingId = add_library_entry(lib, rating);
+	CHECK(ratingId != 0);
+	ColumnLibraryEntry* ratingEntry = find_library_entry(lib, ratingId);
+	CHECK(ratingEntry != nullptr);
+	if (ratingEntry != nullptr) ratingEntry->is_default = true;
+
+	const std::vector<ColumnSpec> custom = make_default_columns_from_library(lib);
+	CHECK_EQ(custom.size(), size_t{6});
+	for (const ColumnSpec& col : custom) CHECK(col.title != "Artist");
+	CHECK_EQ(custom.back().title, std::string("Rating"));
+	CHECK(custom.back().library_id == ratingId);
+	CHECK_EQ(custom.back().width_dpi96, uint32_t{50});
+	CHECK(custom.back().alignment == ColumnAlignment::Right);
+
+	for (ColumnLibraryEntry& entry : lib.entries) entry.is_default = false;
+	const std::vector<ColumnSpec> fallback = make_default_columns_from_library(lib);
+	CHECK_EQ(fallback.size(), builtIn.size());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1174,6 +1253,7 @@ int main() {
 	test_column_library_defaults();
 	test_column_library_serialize();
 	test_column_library_link_and_sync();
+	test_column_library_default_columns();
 
 	test_binding_lock_and_initial_state();
 	test_binding_playlist_created();

@@ -15,7 +15,7 @@
 #define IDC_COL_ALIGN                   1009
 #define IDC_COL_VISIBLE                 1011
 #define IDC_COL_HINT                    1012
-#define IDC_COL_DEFAULTS                1013
+#define IDC_COL_DEFAULT                 1014
 
 // Next default values for new objects
 // 

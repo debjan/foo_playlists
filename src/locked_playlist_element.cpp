@@ -276,7 +276,9 @@ size_t CLockedPlaylistList::EvalTypeFind() {
 GUID CLockedPlaylistElement::g_get_guid() { return kElementGuid; }
 
 ui_element_config::ptr CLockedPlaylistElement::g_get_default_configuration() {
-    const std::vector<uint8_t> blob = serialize_config(make_default_config());
+    PlaylistConfig config = make_default_config();
+    config.columns = make_default_columns_from_library(load_column_library());
+    const std::vector<uint8_t> blob = serialize_config(config);
     return ui_element_config::g_create(kElementGuid, blob.data(), static_cast<t_size>(blob.size()));
 }
 
@@ -392,6 +394,11 @@ LRESULT CLockedPlaylistElement::OnDestroy(UINT, WPARAM, LPARAM, BOOL& bHandled) 
     m_dragSource = DragSourceInfo();
     m_columnOrderCommitPending = false;
     m_headerPressed = false;
+    if (m_columnsDialog != NULL) {
+        const HWND dialog = m_columnsDialog;
+        m_columnsDialog = NULL;
+        if (::IsWindow(dialog)) ::DestroyWindow(dialog);
+    }
     release_edit_context();
     if (m_selectionHolder.is_valid()) m_selectionHolder.release();
     m_list.m_owner = nullptr;
@@ -1591,21 +1598,43 @@ void CLockedPlaylistElement::commit_columns(const std::vector<ColumnSpec>& colum
 }
 
 void CLockedPlaylistElement::open_columns_dialog() {
+    if (m_columnsDialog != NULL && ::IsWindow(m_columnsDialog)) {
+        if (::IsIconic(m_columnsDialog)) ::ShowWindow(m_columnsDialog, SW_RESTORE);
+        ::ShowWindow(m_columnsDialog, SW_SHOW);
+        ::SetForegroundWindow(m_columnsDialog);
+        return;
+    }
+    m_columnsDialog = NULL;
+
     ColumnLibrary library = load_column_library();
     std::vector<ColumnSpec> pending = m_cfg.columns;
     link_columns_to_library(library, pending);
 
-    CColumnsDialog dialog(pending, library);
-    // Own the dialog by the top-level foobar2000 window so the main window is properly modal.
+    // Own the modeless dialog by the top-level foobar2000 window so it stays on top of the app.
     HWND owner = ::GetAncestor(m_hWnd, GA_ROOT);
     if (owner == NULL) owner = m_hWnd;
-    if (dialog.DoModal(owner) == IDOK) {
-        std::vector<ColumnSpec> columns = dialog.columns();
-        sync_library_from_columns(library, columns);
-        save_column_library(library);
-        commit_columns(columns);
-    }
-    if (m_list.IsWindow()) m_list.SetFocus();
+
+    std::weak_ptr<LifetimeState> lifetime = m_lifetime;
+    CColumnsDialog* dialog = fb2k::newDialogEx<CColumnsDialog>(
+        owner, pending, library,
+        [lifetime](const std::vector<ColumnSpec>& columns, const ColumnLibrary& updated) {
+            auto state = lifetime.lock();
+            CLockedPlaylistElement* self = state ? state->owner : nullptr;
+            if (self == nullptr) return;
+            ColumnLibrary libraryCopy = updated;
+            std::vector<ColumnSpec> columnsCopy = columns;
+            sync_library_from_columns(libraryCopy, columnsCopy);
+            save_column_library(libraryCopy);
+            self->commit_columns(columnsCopy);
+        },
+        [lifetime](HWND hwnd) {
+            auto state = lifetime.lock();
+            CLockedPlaylistElement* self = state ? state->owner : nullptr;
+            if (self == nullptr) return;
+            if (self->m_columnsDialog == hwnd) self->m_columnsDialog = NULL;
+            if (self->m_list.IsWindow()) self->m_list.SetFocus();
+        });
+    m_columnsDialog = dialog->m_hWnd;
 }
 
 // ================================================================================================

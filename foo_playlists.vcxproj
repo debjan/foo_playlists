@@ -145,6 +145,11 @@
       <SDLCheck>false</SDLCheck>
       <ObjectFileName>$(IntDir)helpers_DarkMode.obj</ObjectFileName>
     </ClCompile>
+    <ClCompile Include="$(FB2KSDK)\foobar2000\helpers\win32_misc.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <ObjectFileName>$(IntDir)helpers_win32_misc.obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="$(FB2KSDK)\libPPUI\listview_helper.cpp">
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <SDLCheck>false</SDLCheck>

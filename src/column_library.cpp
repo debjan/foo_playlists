@@ -112,9 +112,28 @@ bool same_definition(const ColumnLibraryEntry& entry, const ColumnSpec& spec) {
 ColumnLibrary make_default_column_library() {
 	ColumnLibrary library;
 	for (const ColumnSpec& spec : make_default_columns()) {
-		add_library_entry(library, spec);
+		const uint32_t id = add_library_entry(library, spec);
+		if (ColumnLibraryEntry* entry = find_library_entry(library, id)) entry->is_default = true;
 	}
 	return library;
+}
+
+std::vector<ColumnSpec> make_default_columns_from_library(const ColumnLibrary& library) {
+	std::vector<ColumnSpec> cols;
+	for (const ColumnLibraryEntry& entry : library.entries) {
+		if (!entry.is_default) continue;
+		ColumnSpec spec;
+		spec.title = entry.title;
+		spec.format = entry.format;
+		spec.width_dpi96 = clamp_column_width(entry.width_dpi96);
+		spec.alignment = entry.alignment;
+		spec.visible = true;
+		spec.kind = entry.kind;
+		spec.library_id = entry.id;
+		cols.push_back(std::move(spec));
+	}
+	if (cols.empty()) return make_default_columns();
+	return cols;
 }
 
 ColumnLibraryEntry* find_library_entry(ColumnLibrary& library, uint32_t id) {
@@ -216,6 +235,7 @@ std::vector<uint8_t> serialize_column_library(const ColumnLibrary& library) {
 		put_u32(out, clamp_column_width(entry.width_dpi96));
 		put_u8(out, static_cast<uint8_t>(entry.alignment));
 		put_u8(out, static_cast<uint8_t>(entry.kind));
+		put_u8(out, entry.is_default ? 1 : 0);
 	}
 	return out;
 }
@@ -228,7 +248,7 @@ ColumnLibrary deserialize_column_library(const uint8_t* data, size_t size) {
 
 	uint32_t version = 0;
 	if (!r.read_u32(version)) return fallback;
-	if (version != kColumnLibraryVersion) return fallback;
+	if (version != 1 && version != kColumnLibraryVersion) return fallback;
 
 	uint32_t nextId = 0;
 	if (!r.read_u32(nextId)) return fallback;
@@ -260,6 +280,22 @@ ColumnLibrary deserialize_column_library(const uint8_t* data, size_t size) {
 		if (!r.read_u8(kind)) return fallback;
 		if (kind > static_cast<uint8_t>(ColumnKind::PlayingIndicator)) return fallback;
 		entry.kind = static_cast<ColumnKind>(kind);
+
+		if (version >= 2) {
+			uint8_t isDefault = 0;
+			if (!r.read_u8(isDefault) || isDefault > 1) return fallback;
+			entry.is_default = (isDefault != 0);
+		} else {
+			// Version 1 had no default flag: preserve the old behavior where the built-in default
+			// columns were used for new views.
+			const std::vector<ColumnSpec> defaults = make_default_columns();
+			for (const ColumnSpec& def : defaults) {
+				if (def.kind == entry.kind && def.title == entry.title && def.format == entry.format) {
+					entry.is_default = true;
+					break;
+				}
+			}
+		}
 
 		library.entries.push_back(std::move(entry));
 	}

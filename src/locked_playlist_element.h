@@ -282,6 +282,7 @@ private:
 	bool m_trackingMouse = false;
 	bool m_deferredRefreshPending = false;
 	bool m_destroying = false;
+	HWND m_columnsDialog = NULL;
 	ui_selection_holder::ptr m_selectionHolder;
 	DragSourceInfo m_dragSource;
 	std::shared_ptr<LifetimeState> m_lifetime = std::make_shared<LifetimeState>();

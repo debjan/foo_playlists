@@ -13,7 +13,7 @@
 
 namespace foo_playlists {
 
-inline constexpr uint32_t kColumnLibraryVersion = 1;
+inline constexpr uint32_t kColumnLibraryVersion = 2;
 inline constexpr uint32_t kMaxLibraryColumns = 512;
 
 struct ColumnLibraryEntry {
@@ -23,6 +23,7 @@ struct ColumnLibraryEntry {
 	uint32_t width_dpi96 = 100;
 	ColumnAlignment alignment = ColumnAlignment::Left;
 	ColumnKind kind = ColumnKind::TitleFormat;
+	bool is_default = false; // Included in columns of newly created views.
 
 	friend bool operator==(const ColumnLibraryEntry&, const ColumnLibraryEntry&) = default;
 };
@@ -34,8 +35,12 @@ struct ColumnLibrary {
 	friend bool operator==(const ColumnLibrary&, const ColumnLibrary&) = default;
 };
 
-// Library seeded with the default columns (fresh install / missing config).
+// Library seeded with the default columns (fresh install / missing config), all marked default.
 ColumnLibrary make_default_column_library();
+
+// Column layout for a newly created view: library entries marked default, in library order. Falls
+// back to make_default_columns() when no library entry is marked default.
+std::vector<ColumnSpec> make_default_columns_from_library(const ColumnLibrary& library);
 
 ColumnLibraryEntry* find_library_entry(ColumnLibrary& library, uint32_t id);
 const ColumnLibraryEntry* find_library_entry(const ColumnLibrary& library, uint32_t id);

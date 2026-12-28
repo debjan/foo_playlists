@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 
 namespace foo_playlists {
 
@@ -109,18 +110,44 @@ void fill_solid(HDC hdc, const RECT& rc, COLORREF color) {
     ::FillRect(hdc, &rc, static_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
 }
 
+void center_on_parent(HWND wnd, HWND parent) {
+    RECT parentRect = {};
+    RECT wndRect = {};
+    if (parent == NULL || !::GetWindowRect(parent, &parentRect) || !::GetWindowRect(wnd, &wndRect)) {
+        ::ShowWindow(wnd, SW_SHOW);
+        return;
+    }
+    const int width = wndRect.right - wndRect.left;
+    const int height = wndRect.bottom - wndRect.top;
+    int x = parentRect.left + ((parentRect.right - parentRect.left) - width) / 2;
+    int y = parentRect.top + ((parentRect.bottom - parentRect.top) - height) / 2;
+
+    MONITORINFO mi = {sizeof(mi)};
+    if (::GetMonitorInfoW(::MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST), &mi)) {
+        x = (std::max)(static_cast<int>(mi.rcWork.left), (std::min)(x, static_cast<int>(mi.rcWork.right) - width));
+        y = (std::max)(static_cast<int>(mi.rcWork.top), (std::min)(y, static_cast<int>(mi.rcWork.bottom) - height));
+    }
+    ::SetWindowPos(wnd, HWND_TOP, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+}
+
 enum ListColumn {
     kColTitle = 0,
     kColFormat,
     kColWidth,
     kColAlign,
     kColVisible,
+    kColDefault,
 };
 
 } // namespace
 
-CColumnsDialog::CColumnsDialog(const std::vector<ColumnSpec>& columns, const ColumnLibrary& library)
-    : m_list(static_cast<IListControlOwnerDataSource*>(this)), m_columns(columns), m_library(library) {}
+CColumnsDialog::CColumnsDialog(const std::vector<ColumnSpec>& columns, const ColumnLibrary& library,
+                               OnOkCallback onOk, OnClosedCallback onClosed)
+    : m_list(static_cast<IListControlOwnerDataSource*>(this)),
+      m_columns(columns),
+      m_library(library),
+      m_onOk(std::move(onOk)),
+      m_onClosed(std::move(onClosed)) {}
 
 BOOL CColumnsDialog::OnInitDialog(CWindow, LPARAM) {
     m_loading = true;
@@ -136,7 +163,8 @@ BOOL CColumnsDialog::OnInitDialog(CWindow, LPARAM) {
     m_list.AddColumnEx("Format", 190, HDF_LEFT, false);
     m_list.AddColumnEx("Width", 56, HDF_RIGHT, false);
     m_list.AddColumnEx("Align", 62, HDF_LEFT, false);
-    m_list.AddColumnEx("Visible", 70, HDF_LEFT, true);
+    m_list.AddColumnEx("Visible", 56, HDF_LEFT, false);
+    m_list.AddColumnEx("Default", 62, HDF_LEFT, true);
 
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Left"));
     ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Center"));
@@ -157,7 +185,17 @@ BOOL CColumnsDialog::OnInitDialog(CWindow, LPARAM) {
     m_loading = false;
 
     select_row(m_columns.empty() ? -1 : 0);
+    center_on_parent(m_hWnd, GetParent());
     return TRUE;
+}
+
+void CColumnsDialog::OnDestroy() {
+    if (m_onClosed) m_onClosed(m_hWnd);
+    SetMsgHandled(FALSE);
+}
+
+void CColumnsDialog::OnClose() {
+    DestroyWindow();
 }
 
 LRESULT CColumnsDialog::OnPaint(UINT, WPARAM, LPARAM, BOOL& bHandled) {
@@ -247,6 +285,8 @@ pfc::string8 CColumnsDialog::listGetSubItemText(ctx_t, size_t item, size_t subIt
         return pfc::string8(alignment_text(spec.alignment));
     case kColVisible:
         return pfc::string8(spec.visible ? "Yes" : "No");
+    case kColDefault:
+        return pfc::string8(is_column_default(spec) ? "Yes" : "No");
     default:
         return pfc::string8();
     }
@@ -329,6 +369,7 @@ void CColumnsDialog::load_fields(int row) {
         set_control_text(m_hWnd, IDC_COL_WIDTH, std::wstring());
         ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
         ::CheckDlgButton(m_hWnd, IDC_COL_VISIBLE, BST_UNCHECKED);
+        ::CheckDlgButton(m_hWnd, IDC_COL_DEFAULT, BST_UNCHECKED);
     } else {
         const ColumnSpec& spec = m_columns[row];
         set_control_text(m_hWnd, IDC_COL_TITLE, utf8_to_wide(spec.title));
@@ -336,6 +377,7 @@ void CColumnsDialog::load_fields(int row) {
         set_control_text(m_hWnd, IDC_COL_WIDTH, std::to_wstring(spec.width_dpi96));
         ::SendDlgItemMessageW(m_hWnd, IDC_COL_ALIGN, CB_SETCURSEL, static_cast<WPARAM>(static_cast<int>(spec.alignment)), 0);
         ::CheckDlgButton(m_hWnd, IDC_COL_VISIBLE, spec.visible ? BST_CHECKED : BST_UNCHECKED);
+        ::CheckDlgButton(m_hWnd, IDC_COL_DEFAULT, is_column_default(spec) ? BST_CHECKED : BST_UNCHECKED);
     }
     m_loading = prev;
     update_field_enable();
@@ -373,6 +415,7 @@ bool CColumnsDialog::commit_fields(int row) {
     if (alignment >= 0 && alignment <= 2) spec.alignment = static_cast<ColumnAlignment>(alignment);
 
     spec.visible = ::IsDlgButtonChecked(m_hWnd, IDC_COL_VISIBLE) == BST_CHECKED;
+    set_column_default(spec, ::IsDlgButtonChecked(m_hWnd, IDC_COL_DEFAULT) == BST_CHECKED);
     return true;
 }
 
@@ -394,6 +437,9 @@ void CColumnsDialog::update_field_enable() {
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_WIDTH), hasSelection ? TRUE : FALSE);
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_ALIGN), hasSelection ? TRUE : FALSE);
     ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_VISIBLE), hasSelection ? TRUE : FALSE);
+    const bool canSetDefault =
+        hasSelection && find_library_entry(m_library, m_columns[row].library_id) != nullptr;
+    ::EnableWindow(::GetDlgItem(m_hWnd, IDC_COL_DEFAULT), canSetDefault ? TRUE : FALSE);
 }
 
 // --- command handlers ----------------------------------------------------------------------------
@@ -403,7 +449,15 @@ void CColumnsDialog::OnFieldChanged(UINT, int id, CWindow) {
     const int row = m_selectedRow;
     if (row < 0) return;
     if (commit_fields(row)) {
-        refresh_row(row);
+        if (id == IDC_COL_DEFAULT) {
+            // The default flag lives on the shared library entry, so duplicate rows update too.
+            const uint32_t libraryId = m_columns[row].library_id;
+            for (int i = 0; i < static_cast<int>(m_columns.size()); ++i) {
+                if (m_columns[i].library_id == libraryId) refresh_row(i);
+            }
+        } else {
+            refresh_row(row);
+        }
     }
 }
 
@@ -464,8 +518,33 @@ void CColumnsDialog::OnAdd(UINT, int, CWindow) {
     }
 }
 
+void CColumnsDialog::ensure_library_link(ColumnSpec& spec) {
+    if (find_library_entry(m_library, spec.library_id) != nullptr) return;
+    if (const ColumnLibraryEntry* match = find_matching_library_entry(m_library, spec)) {
+        spec.library_id = match->id;
+        return;
+    }
+    spec.library_id = add_library_entry(m_library, spec);
+}
+
+bool CColumnsDialog::is_column_default(const ColumnSpec& spec) const {
+    const ColumnLibraryEntry* entry = find_library_entry(m_library, spec.library_id);
+    return entry != nullptr && entry->is_default;
+}
+
+void CColumnsDialog::set_column_default(ColumnSpec& spec, bool isDefault) {
+    ColumnLibraryEntry* entry = find_library_entry(m_library, spec.library_id);
+    if (entry == nullptr) {
+        ensure_library_link(spec);
+        entry = find_library_entry(m_library, spec.library_id);
+    }
+    if (entry != nullptr) entry->is_default = isDefault;
+}
+
 void CColumnsDialog::append_column(const ColumnSpec& spec) {
-    m_columns.push_back(spec);
+    ColumnSpec linked = spec;
+    ensure_library_link(linked);
+    m_columns.push_back(linked);
 
     const int newRow = static_cast<int>(m_columns.size()) - 1;
     refresh_list();
@@ -546,12 +625,6 @@ void CColumnsDialog::OnMoveDown(UINT, int, CWindow) {
     select_row(row + 1);
 }
 
-void CColumnsDialog::OnResetDefaults(UINT, int, CWindow) {
-    m_columns = make_default_columns();
-    refresh_list();
-    select_row(m_columns.empty() ? -1 : 0);
-}
-
 void CColumnsDialog::OnOk(UINT, int, CWindow) {
     const int row = m_selectedRow;
     if (row >= 0) commit_fields(row);
@@ -570,11 +643,12 @@ void CColumnsDialog::OnOk(UINT, int, CWindow) {
         ::MessageBoxW(m_hWnd, L"At least one column must be visible.", L"Configure Columns", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    EndDialog(IDOK);
+    if (m_onOk) m_onOk(m_columns, m_library);
+    DestroyWindow();
 }
 
 void CColumnsDialog::OnCancel(UINT, int, CWindow) {
-    EndDialog(IDCANCEL);
+    DestroyWindow();
 }
 
 } // namespace foo_playlists
