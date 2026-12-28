@@ -44,19 +44,29 @@ std::wstring menu_escape(const std::wstring& text) {
     return out;
 }
 
-std::wstring library_entry_label(const ColumnLibraryEntry& entry) {
-    std::wstring label = utf8_to_wide(entry.title.empty() ? entry.format : entry.title);
+std::wstring column_menu_label(const std::string& title, const std::string& format, bool includeFormat) {
+    std::wstring label = utf8_to_wide(title.empty() ? format : title);
     if (label.empty()) label = L"Column";
-    if (entry.kind == ColumnKind::TitleFormat && !entry.title.empty() && !entry.format.empty()) {
-        std::wstring format = utf8_to_wide(entry.format);
-        if (format.size() > 48) format = format.substr(0, 45) + L"...";
-        label += L"  (" + format + L")";
+    if (includeFormat && !title.empty() && !format.empty()) {
+        std::wstring pattern = utf8_to_wide(format);
+        if (pattern.size() > 48) pattern = pattern.substr(0, 45) + L"...";
+        label += L"  (" + pattern + L")";
     }
     return menu_escape(label);
 }
 
+std::wstring library_entry_label(const ColumnLibraryEntry& entry) {
+    return column_menu_label(entry.title, entry.format, entry.kind == ColumnKind::TitleFormat);
+}
+
+std::wstring provider_column_label(const ProvidedColumn& column) {
+    return column_menu_label(column.name, column.format, true);
+}
+
 constexpr UINT kAddMenuNewColumn = 1;
 constexpr UINT kAddMenuLibraryBase = 1000;
+constexpr UINT kAddMenuProviderBase = 2000;
+constexpr size_t kMaxProviderMenuItems = 4096;
 
 std::wstring trim(const std::wstring& text) {
     size_t begin = 0;
@@ -418,6 +428,22 @@ void CColumnsDialog::OnAdd(UINT, int, CWindow) {
         }
     }
 
+    const std::vector<ProvidedColumn> provided = load_external_provider_columns();
+    const size_t providedCount = (std::min)(provided.size(), kMaxProviderMenuItems);
+    if (providedCount > 0) {
+        const HMENU submenu = ::CreatePopupMenu();
+        if (submenu != NULL) {
+            for (size_t i = 0; i < providedCount; ++i) {
+                const std::wstring label = provider_column_label(provided[i]);
+                ::AppendMenuW(submenu, MF_STRING, kAddMenuProviderBase + static_cast<UINT>(i), label.c_str());
+            }
+            ::AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            if (!::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), L"Component Columns")) {
+                ::DestroyMenu(submenu);
+            }
+        }
+    }
+
     RECT rc = {};
     const HWND addButton = ::GetDlgItem(m_hWnd, IDC_COL_ADD);
     if (addButton == NULL || !::GetWindowRect(addButton, &rc)) {
@@ -433,6 +459,8 @@ void CColumnsDialog::OnAdd(UINT, int, CWindow) {
         add_new_column();
     } else if (cmd >= kAddMenuLibraryBase && cmd < kAddMenuLibraryBase + count) {
         add_library_column(m_library.entries[cmd - kAddMenuLibraryBase]);
+    } else if (cmd >= kAddMenuProviderBase && cmd < kAddMenuProviderBase + providedCount) {
+        add_provider_column(provided[cmd - kAddMenuProviderBase]);
     }
 }
 
@@ -471,6 +499,18 @@ void CColumnsDialog::add_library_column(const ColumnLibraryEntry& entry) {
     spec.visible = true;
     spec.kind = entry.kind;
     spec.library_id = entry.id;
+    append_column(spec);
+}
+
+void CColumnsDialog::add_provider_column(const ProvidedColumn& column) {
+    ColumnSpec spec;
+    spec.title = column.name;
+    spec.format = column.format;
+    spec.width_dpi96 = 100;
+    spec.alignment = column.alignment;
+    spec.visible = true;
+    spec.kind = ColumnKind::TitleFormat;
+    spec.library_id = 0;
     append_column(spec);
 }
 

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "column_library.h"
+#include "playlist_column_provider.h"
 #include "playlist_config.h"
 #include "resource.h"
 
@@ -65,6 +66,7 @@ private:
 
 	void add_new_column();
 	void add_library_column(const ColumnLibraryEntry& entry);
+	void add_provider_column(const ProvidedColumn& column);
 	void append_column(const ColumnSpec& spec);
 	void remove_column(int row);
 	void refresh_row(int row);

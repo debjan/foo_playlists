@@ -125,6 +125,7 @@
     <ClInclude Include="src\columns_dialog.h" />
     <ClInclude Include="src\locked_playlist_element.h" />
     <ClInclude Include="src\playlist_binding.h" />
+    <ClInclude Include="src\playlist_column_provider.h" />
     <ClInclude Include="src\playlist_config.h" />
     <ClInclude Include="src\playlist_setops.h" />
     <ClInclude Include="src\resource.h" />
@@ -136,6 +137,7 @@
     <ClCompile Include="src\locked_playlist_element.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\playlist_binding.cpp" />
+    <ClCompile Include="src\playlist_column_provider.cpp" />
     <ClCompile Include="src\playlist_config.cpp" />
     <!-- SDK / libPPUI sources required by CListControl (WTL-backed). Compiled with warnings disabled so /W4 stays clean for our code. -->
     <ClCompile Include="$(FB2KSDK)\foobar2000\helpers\DarkMode.cpp">
